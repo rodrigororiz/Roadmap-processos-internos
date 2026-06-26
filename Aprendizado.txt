@@ -1,0 +1,1360 @@
+====================================================
+APRENDIZADO - NODE.JS / EXPRESS / API REST
+====================================================
+
+----------------------------------------------------
+1. PACKAGE.JSON
+----------------------------------------------------
+Arquivo de configuracao do projeto Node.js. Campos principais:
+- name: nome do pacote
+- version: versao no formato major.minor.patch (semver)
+- main: arquivo de entrada do modulo
+- scripts: atalhos de terminal (ex: npm start, npm test)
+- dependencies: pacotes necessarios em producao
+- devDependencies: pacotes necessarios apenas em desenvolvimento
+- type: sistema de modulos ("commonjs" usa require/module.exports, "module" usa import/export)
+
+----------------------------------------------------
+2. EXPRESS
+----------------------------------------------------
+Framework para criar servidores HTTP no Node.js.
+Instalacao: npm install express
+
+Estrutura basica:
+  const express = require('express')   // importa o modulo
+  const app = express()                // cria a aplicacao
+  app.listen(3000, () => {...})        // inicia o servidor na porta 3000
+
+----------------------------------------------------
+3. MIDDLEWARE
+----------------------------------------------------
+Funcao que fica no meio do caminho entre a requisicao chegar e a rota responder.
+Registrado com app.use() — deve ficar ANTES das rotas.
+
+  app.use(express.json())  // habilita leitura do req.body em requisicoes POST/PUT
+                           // sem isso, req.body vem undefined
+
+----------------------------------------------------
+4. ROTAS
+----------------------------------------------------
+Estrutura: app.METODO('/caminho', (req, res) => { ... })
+
+  req.params  -> parametros da URL          ex: /contatos/:id -> req.params.id
+  req.body    -> dados enviados no corpo    ex: POST/PUT com JSON
+  req.query   -> parametros de query string ex: /contatos?nome=Ana
+
+Metodos HTTP:
+  GET    -> buscar dados
+  POST   -> criar recurso
+  PUT    -> atualizar recurso
+  DELETE -> remover recurso
+
+----------------------------------------------------
+5. RESPOSTAS
+----------------------------------------------------
+  res.send('texto')       -> envia texto simples
+  res.json({ dados })     -> envia JSON (define Content-Type automaticamente)
+  res.status(404).json()  -> define o status HTTP antes de responder
+
+----------------------------------------------------
+6. CODIGOS DE STATUS HTTP
+----------------------------------------------------
+  200 - OK           -> requisicao bem sucedida (GET, PUT, DELETE)
+  201 - Created      -> recurso criado com sucesso (POST)
+  400 - Bad Request  -> dados enviados pelo cliente sao invalidos
+  404 - Not Found    -> recurso nao encontrado
+
+Cada rota pode ter multiplos cenarios:
+  GET /contatos/:id    -> 200 (encontrado) ou 404 (nao encontrado)
+  PUT /contatos/:id    -> 200 (atualizado) ou 404 (nao encontrado)
+  DELETE /contatos/:id -> 200 (removido)   ou 404 (nao encontrado)
+
+----------------------------------------------------
+7. METODOS DE ARRAY USADOS NAS ROTAS
+----------------------------------------------------
+  find(fn)      -> retorna o primeiro objeto que satisfaz a condicao
+  findIndex(fn) -> retorna o indice do primeiro objeto que satisfaz a condicao
+                   retorna -1 se nao encontrar
+  push(item)    -> adiciona item ao final do array
+  splice(i, 1)  -> remove 1 elemento na posicao i
+
+----------------------------------------------------
+8. BOAS PRATICAS
+----------------------------------------------------
+- Array de dados deve ficar no escopo global (fora das rotas) para ser
+  compartilhado entre elas
+- No PUT, usar || para nao apagar campos nao enviados:
+    contato.nome = req.body.nome || contato.nome
+- req.params retorna string — converter para Number() ao comparar com ids numericos
+- Shorthand de objetos: { nome: nome } pode ser escrito como { nome }
+
+----------------------------------------------------
+9. POSTMAN COLLECTION
+----------------------------------------------------
+Ferramenta para testar e documentar APIs REST visualmente.
+
+Estrutura recomendada:
+- Criar uma Collection por projeto (ex: "API Contatos")
+- Organizar requests em pastas por tipo de operacao:
+    Listagem    -> GET /contatos e GET /contatos/:id
+    Criacao     -> POST /contatos
+    Atualizacao -> PUT /contatos/:id
+    Remocao     -> DELETE /contatos/:id
+
+Nos requests POST e PUT:
+- Aba Body -> raw -> JSON
+- Informar o payload no corpo da requisicao
+
+Boas praticas de nomenclatura:
+- "Listar todos os contatos"
+- "Buscar contato por ID"
+- "Criar novo contato"
+- "Atualizar contato"
+- "Deletar contato"
+
+====================================================
+
+----------------------------------------------------
+10. DOCKER + POSTGRESQL
+----------------------------------------------------
+Docker permite rodar o banco em um container isolado, sem instalar o PostgreSQL
+diretamente no sistema operacional.
+
+Comando para subir o PostgreSQL:
+  docker run --name meu-postgres
+    -e POSTGRES_USER=admin
+    -e POSTGRES_PASSWORD=senha123
+    -e POSTGRES_DB=roadmap
+    -p 5434:5432
+    -d postgres
+
+  -p 5434:5432 -> porta do computador : porta dentro do container
+  -d           -> roda em background (detached)
+
+Comandos uteis:
+  docker ps              -> lista containers rodando
+  docker start <nome>    -> inicia container existente
+  docker stop <nome>     -> para container
+  docker rm <nome>       -> remove container (precisa parar antes)
+
+Atencao: se a porta 5432 ja estiver em uso, use outra porta no host (ex: 5434).
+
+----------------------------------------------------
+11. PRISMA ORM
+----------------------------------------------------
+ORM (Object-Relational Mapper): traduz operacoes JavaScript em SQL.
+Equivalente ao modelo de sObjects do Salesforce, mas voce define as tabelas.
+
+Dois pacotes:
+  npm install prisma --save-dev   -> ferramenta CLI (so em dev)
+  npm install @prisma/client      -> cliente usado no codigo em runtime
+
+Inicializacao:
+  npx prisma init   -> cria prisma/schema.prisma, prisma.config.ts, .env
+
+Arquivos criados:
+  prisma/schema.prisma  -> define os modelos (tabelas)
+  prisma.config.ts      -> configuracao do Prisma (URL do banco, paths)
+  .env                  -> variaveis de ambiente (DATABASE_URL)
+
+DATABASE_URL formato:
+  postgresql://usuario:senha@host:porta/banco
+  ex: postgresql://admin:senha123@localhost:5434/roadmap
+
+----------------------------------------------------
+12. PRISMA SCHEMA - MODELOS
+----------------------------------------------------
+Um model no schema.prisma corresponde a uma tabela no banco.
+Equivalente a um sObject no Salesforce.
+
+Exemplo:
+  model Contato {
+    id       Int    @id @default(autoincrement())
+    nome     String
+    email    String @unique
+    telefone String
+  }
+
+Tipos principais:
+  Int      -> INTEGER no banco (equivalente a Integer no Apex)
+  String   -> TEXT no banco    (equivalente a String no Apex)
+  Boolean  -> BOOLEAN          (equivalente a Boolean no Apex)
+  DateTime -> TIMESTAMP        (equivalente a Datetime no Apex)
+
+Modificadores:
+  @id                       -> chave primaria
+  @default(autoincrement()) -> banco gera o id automaticamente (SERIAL no PostgreSQL)
+  @unique                   -> banco rejeita valores duplicados
+  ?  (ex: String?)          -> campo opcional (permite NULL)
+     sem ? = NOT NULL (obrigatorio)
+
+----------------------------------------------------
+13. PRISMA MIGRATE
+----------------------------------------------------
+Migrations registram e aplicam mudancas no schema ao banco.
+Equivalente a Change Sets / Deployments no Salesforce.
+
+Criar e aplicar migration:
+  npx prisma migrate dev --name descricao-da-mudanca
+
+O que acontece:
+  1. Prisma le o schema.prisma
+  2. Gera um arquivo SQL em prisma/migrations/<timestamp>_<nome>/migration.sql
+  3. Executa o SQL no banco
+  4. Gera o Prisma Client atualizado
+
+O SQL gerado pelo model Contato:
+  CREATE TABLE "Contato" (
+    "id"       SERIAL NOT NULL,
+    "nome"     TEXT NOT NULL,
+    "email"    TEXT NOT NULL,
+    "telefone" TEXT NOT NULL,
+    CONSTRAINT "Contato_pkey" PRIMARY KEY ("id")
+  );
+  CREATE UNIQUE INDEX "Contato_email_key" ON "Contato"("email");
+
+----------------------------------------------------
+14. PRISMA 7 - ARQUITETURA DE CONEXAO
+----------------------------------------------------
+O Prisma 7 separou a configuracao em dois contextos:
+
+  prisma.config.ts  -> URL usada pelos comandos CLI (migrate, generate)
+  Driver adapter    -> conexao usada pelo PrismaClient em runtime (codigo)
+
+O campo `url` no datasource do schema.prisma nao e mais suportado no Prisma 7.
+
+Instalacao do adapter para PostgreSQL:
+  npm install pg @prisma/adapter-pg
+
+Configuracao no codigo (index.js):
+  require('dotenv').config()
+  const { Pool }       = require('pg')
+  const { PrismaPg }   = require('@prisma/adapter-pg')
+  const { PrismaClient } = require('@prisma/client')
+
+  const pool    = new Pool({ connectionString: process.env.DATABASE_URL })
+  const adapter = new PrismaPg(pool)
+  const prisma  = new PrismaClient({ adapter })
+
+Fluxo de geracao do client:
+  npx prisma generate  -> gera o codigo do PrismaClient em node_modules/@prisma/client
+
+----------------------------------------------------
+15. ASYNC/AWAIT NAS ROTAS
+----------------------------------------------------
+Operacoes de banco sao assincronas no Node.js — o codigo nao bloqueia esperando
+o banco responder (diferente do Apex que e sincrono).
+
+Regra: toda funcao que usa `await` precisa ser declarada como `async`.
+
+  // errado
+  app.get('/contatos', (req, res) => {
+    const contatos = prisma.contato.findMany()  // retorna Promise, nao dados
+  })
+
+  // correto
+  app.get('/contatos', async (req, res) => {
+    const contatos = await prisma.contato.findMany()  // espera o banco
+  })
+
+----------------------------------------------------
+16. PRISMA CLIENT - METODOS CRUD
+----------------------------------------------------
+Equivalencia entre operacoes do array e do Prisma:
+
+  Array                          | Prisma
+  -------------------------------|------------------------------------------
+  contatos                       | await prisma.contato.findMany()
+  contatos.find(c => c.id === id)| await prisma.contato.findUnique({ where: { id } })
+  contatos.push(novo)            | await prisma.contato.create({ data: { ... } })
+  contato.nome = novoNome        | await prisma.contato.update({ where: { id }, data: { ... } })
+  contatos.splice(i, 1)          | await prisma.contato.delete({ where: { id } })
+
+Notas importantes:
+  - findUnique retorna null se nao encontrar (igual ao .find() do array)
+  - update e delete lancam erro se o registro nao existir
+  - create retorna o objeto criado com o id gerado pelo banco
+  - O nome do model no Prisma Client e sempre camelCase: model Contato -> prisma.contato
+
+----------------------------------------------------
+17. PRISMA STUDIO
+----------------------------------------------------
+Interface visual no navegador para inspecionar e editar dados do banco.
+Equivalente ao Salesforce Setup > Objects > View Records, mas para PostgreSQL local.
+
+Comando:
+  npx prisma studio   -> abre automaticamente no navegador (porta 5555)
+
+Funcionalidades:
+  - Visualizar todos os registros de cada tabela
+  - Criar, editar e deletar registros diretamente pela interface
+  - Util para debugar o estado do banco sem precisar do Postman
+
+Tabelas visiveis:
+  _prisma_migrations  -> tabela interna do Prisma que registra migrations aplicadas
+                         (nunca editar manualmente)
+  <seus models>       -> tabelas criadas pelas suas migrations
+
+Studio e API acessam o mesmo banco — registros criados no Studio aparecem
+na API e vice-versa.
+
+----------------------------------------------------
+18. AUTOINCREMENT E REUSO DE IDS
+----------------------------------------------------
+O PostgreSQL nunca reutiliza ids apos uma delecao.
+
+Exemplo: registro id=1 criado, deletado -> proximo registro recebe id=2, nao id=1.
+
+Por que: seguranca de integridade. Se um id fosse reutilizado, referencias antigas
+(logs, relacionamentos) passariam a apontar para um registro diferente.
+
+Equivalente Salesforce: o campo Id de um sObject funciona igual — nunca e
+reutilizado apos a delecao do registro.
+
+====================================================
+
+----------------------------------------------------
+19. ZOD - VALIDACAO DE DADOS DE ENTRADA
+----------------------------------------------------
+Zod e uma biblioteca de validacao de schema para JavaScript/TypeScript.
+Equivalente a Validation Rules + tipos de campo do Salesforce, mas em codigo.
+
+Instalacao: npm install zod  (dependencia de producao, nao devDependency)
+
+Importacao:
+  const { z } = require('zod')
+
+Definindo um schema:
+  const contatoSchema = z.object({
+    nome:     z.string({ error: 'nome e obrigatorio' }).min(1, 'nome e obrigatorio'),
+    email:    z.email('email invalido'),
+    telefone: z.string({ error: 'telefone e obrigatorio' }).min(1, 'telefone e obrigatorio'),
+  })
+
+Tipos principais:
+  z.string()    -> campo deve ser texto (rejeita numeros, undefined)
+  z.email()     -> valida formato de email (sintaxe Zod v4)
+  z.number()    -> campo deve ser numero
+  z.boolean()   -> campo deve ser booleano
+
+Modificadores:
+  .min(1, 'msg') -> string com no minimo 1 caractere (rejeita "")
+  .min(8, 'msg') -> string com no minimo 8 caracteres
+
+Por padrao todo campo e OBRIGATORIO. Para opcional: z.string().optional()
+
+ATENCAO - Zod v4 vs v3:
+  v3: z.string().email('msg')       <- sintaxe antiga
+  v4: z.email('msg')                <- sintaxe nova (direta)
+  v4: z.string({ error: 'msg' })    <- mensagem para campo ausente/tipo errado
+
+----------------------------------------------------
+  DOIS MOMENTOS DE VALIDACAO:
+----------------------------------------------------
+  z.string({ error: 'msg' })  -> campo ausente ou tipo errado (ex: numero no lugar de texto)
+  .min(1, 'msg')              -> string presente mas vazia ("")
+
+  Se usar apenas .min(1, 'msg') sem o { error }, campo ausente mostra mensagem
+  padrao do Zod em ingles: "Invalid input: expected string, received undefined"
+
+  Para customizar os dois cenarios, use os dois:
+  z.string({ error: 'obrigatorio' }).min(1, 'obrigatorio')
+
+----------------------------------------------------
+  METODO safeParse:
+----------------------------------------------------
+  const resultado = schema.safeParse(dados)
+
+  Retorna objeto com:
+    { success: true,  data: { ... dados validados ... } }
+    { success: false, error: { issues: [...] } }
+
+  Diferenca de .parse(): safeParse NAO lanca excecao, retorna objeto de resultado.
+
+  Uso no Express:
+    if (!resultado.success) {
+      const erros = resultado.error.issues.map((p) => ({
+        campo: p.path[0],
+        mensagem: p.message,
+      }))
+      return res.status(400).json({ erros })
+    }
+    await prisma.contato.create({ data: resultado.data })
+
+  Usar resultado.data em vez de req.body: dados ja validados e limpos.
+  resultado.error.issues: array com todos os problemas encontrados.
+
+----------------------------------------------------
+  VALIDACAO COM REGEX E LIMPEZA DE DADOS:
+----------------------------------------------------
+Regex no Zod valida formato exato:
+  z.string().regex(/^\d{11}$/, 'mensagem')
+
+  /^\d{11}$/ lendo:
+    ^     -> inicio da string
+    \d    -> qualquer digito (0-9)
+    {11}  -> exatamente 11 vezes
+    $     -> fim da string
+
+Limpeza de string antes de validar — remove tudo que nao e digito:
+  str.replace(/\D/g, '')
+
+  \D -> qualquer caractere que NAO e digito (oposto de \d)
+  g  -> flag global: substitui TODAS as ocorrencias, nao so a primeira
+
+A ORDEM IMPORTA: limpar ANTES de validar com safeParse.
+
+  // ERRADO - valida antes de limpar
+  const resultado = contatoSchema.safeParse(req.body)
+  req.body.telefone = req.body.telefone.replace(/\D/g, '')
+
+  // CORRETO - limpa antes de validar
+  if (req.body.telefone) req.body.telefone = req.body.telefone.replace(/\D/g, '')
+  const resultado = contatoSchema.safeParse(req.body)
+
+Responsabilidade de limpeza:
+  Opcao A (cliente limpa): API recebe "11988069221" — contrato claro
+  Opcao B (servidor limpa): API recebe "(31)98806-9221" e normaliza internamente
+
+ATENCAO: se houver dois servidores rodando (processo antigo + novo), o Postman
+pode bater no processo antigo. Sempre verifique com Ctrl+C antes de reiniciar.
+
+----------------------------------------------------
+22. AUTENTICACAO COM BCRYPT E JWT
+----------------------------------------------------
+Sistema de autenticacao mais comum em APIs Node.js:
+  bcrypt       -> criptografa senhas (hash irreversivel)
+  jsonwebtoken -> gera e verifica tokens de acesso
+
+Instalacao: npm install bcrypt jsonwebtoken
+
+----------------------------------------------------
+  BCRYPT:
+----------------------------------------------------
+Nunca salvar senha em texto puro. Bcrypt gera um hash irreversivel:
+  "senha123" -> "$2b$10$xK9...abc"
+
+Gerar hash (no cadastro):
+  const hash = await bcrypt.hash(senha, 10)
+  // 10 = salt rounds (padrao seguro). Quanto maior, mais lento e seguro.
+
+Comparar senha (no login):
+  const senhaCorreta = await bcrypt.compare(senhaDigitada, hashSalvo)
+  // retorna true ou false — nunca descriptografa, apenas compara
+
+Equivalente Salesforce: nao existe — Salesforce gerencia autenticacao.
+Aqui voce constrói do zero.
+
+----------------------------------------------------
+  JWT (JSON Web Token):
+----------------------------------------------------
+String assinada que prova que o usuario foi autenticado. Tem 3 partes:
+  eyJhbGci...   <- header (algoritmo)
+  eyJ1c2Vy...   <- payload (dados como userId)
+  ITEqVnUo...   <- signature (assinatura com chave secreta)
+
+Gerar token:
+  const jwt = require('jsonwebtoken')
+
+  const token = jwt.sign(
+    { userId: usuario.id },     // payload — nunca coloque senha
+    process.env.JWT_SECRET,     // segredo do .env — nunca hardcoded
+    { expiresIn: '8h' }         // tempo de expiracao
+  )
+
+JWT_SECRET deve ficar no .env:
+  JWT_SECRET=string_longa_e_aleatoria
+
+----------------------------------------------------
+  FLUXO DE CADASTRO:
+----------------------------------------------------
+  1. Validar email e senha com Zod
+  2. Gerar hash da senha com bcrypt.hash
+  3. Salvar { email, hash } no banco
+  4. Retornar { id, email } — NUNCA retornar a senha
+
+----------------------------------------------------
+  FLUXO DE LOGIN:
+----------------------------------------------------
+  1. Validar email e senha com Zod
+  2. Buscar usuario no banco por email (findUnique)
+  3. Se nao encontrar -> 401 com mensagem GENERICA
+  4. Comparar senha com bcrypt.compare
+  5. Se senha errada -> 401 com MESMA mensagem generica
+     (nao revelar se foi o email ou a senha que falhou — seguranca)
+  6. Gerar token JWT com jwt.sign
+  7. Retornar { token }
+
+----------------------------------------------------
+  ERROS COMUNS:
+----------------------------------------------------
+- await fora de funcao async -> SyntaxError
+- Fechar rota com } em vez de }) -> SyntaxError: missing ) after argument list
+  app.post('/rota', async (req, res) => {
+    ...
+  })  <- precisa dos dois: } fecha a funcao, ) fecha o app.post
+
+----------------------------------------------------
+  DIAGNOSTICO ECONNREFUSED:
+----------------------------------------------------
+  Erro code: ECONNREFUSED significa conexao recusada — banco nao esta acessivel.
+  Causa comum: Docker container iniciado mas PostgreSQL ainda nao pronto.
+
+  Fluxo correto:
+    docker start roadmap-postgres
+    (aguardar ~5 segundos)
+    node .\index.js
+
+  Para verificar se banco esta pronto antes de subir o servidor:
+    docker exec roadmap-postgres pg_isready
+    -> deve retornar "accepting connections"
+
+====================================================
+
+----------------------------------------------------
+24. PAGINACAO COM PRISMA (skip e take)
+----------------------------------------------------
+Paginacao evita retornar todos os registros de uma vez — fundamental quando
+a tabela tem muitos dados.
+
+Parametros do Prisma:
+  take  -> quantos registros retornar (tamanho da pagina)
+  skip  -> quantos registros pular antes de comecar
+
+Equivalente SQL:
+  take  = LIMIT
+  skip  = OFFSET
+
+Calculo do skip a partir da pagina:
+  pagina 1 -> skip = (1 - 1) * limite = 0
+  pagina 2 -> skip = (2 - 1) * limite = 10
+  pagina 3 -> skip = (3 - 1) * limite = 20
+  formula:    skip = (pagina - 1) * limite
+
+Implementacao na rota GET /contatos:
+  const limite = Number(req.query.limite) || 10   // padrao: 10 por pagina
+  const pagina = Number(req.query.pagina)  || 1   // padrao: pagina 1
+  const skip   = (pagina - 1) * limite
+
+  const contatos = await prisma.contato.findMany({ where, skip, take: limite })
+
+  Nota: a variavel se chama `limite` mas o Prisma espera o campo `take`.
+  Por isso: take: limite
+
+Testes:
+  GET /contatos                      -> pagina 1, 10 registros (defaults)
+  GET /contatos?limite=2             -> pagina 1, 2 registros
+  GET /contatos?limite=2&pagina=2    -> pula 2, retorna os proximos 2
+  GET /contatos?limite=2&pagina=3    -> pula 4, retorna os proximos 2
+
+Combinacao com filtros:
+  GET /contatos?nome=ana&limite=5&pagina=1  -> filtra E pagina ao mesmo tempo
+  O Prisma aplica where, skip e take juntos na mesma query.
+
+====================================================
+
+----------------------------------------------------
+23. MIDDLEWARE DE AUTENTICACAO JWT
+----------------------------------------------------
+Middleware e uma funcao que intercepta a requisicao ANTES da rota.
+Assinatura obrigatoria: function nome(req, res, next)
+  - req  -> dados da requisicao
+  - res  -> objeto de resposta
+  - next -> funcao que passa o controle para a proxima etapa
+
+Se o middleware nao chamar next() nem enviar resposta, a requisicao trava.
+
+----------------------------------------------------
+  COMO FUNCIONA O MIDDLEWARE AUTENTICAR:
+----------------------------------------------------
+  function autenticar(req, res, next) {
+    const authHeader = req.headers.authorization   // "Bearer eyJhbGci..."
+
+    if (!authHeader) {
+      return res.status(401).json({ erro: 'Token nao informado' })
+    }
+
+    const token = authHeader.split(' ')[1]         // remove "Bearer ", fica so o token
+
+    try {
+      jwt.verify(token, process.env.JWT_SECRET)    // valida assinatura e expiracao
+      next()                                       // token ok, libera a rota
+    } catch (e) {
+      return res.status(401).json({ erro: 'Token invalido' })
+    }
+  }
+
+jwt.verify lanca excecao se o token for invalido ou expirado -> capturado pelo catch.
+
+----------------------------------------------------
+  COMO REGISTRAR O MIDDLEWARE:
+----------------------------------------------------
+Opcao A - app.use(): aplica em TODAS as rotas registradas depois.
+  app.use(autenticar)
+  app.get('/contatos', ...)   <- protegida
+  app.post('/login', ...)     <- TAMBEM protegida (problema!)
+
+Opcao B - por rota: aplica so na rota especificada.
+  app.get('/contatos', autenticar, async (req, res) => { ... })
+
+Para autenticacao, use a Opcao B: /login e /cadastro nao podem exigir token
+(sao as rotas que GERAM o token).
+
+Express aceita multiplos middlewares em sequencia na mesma rota:
+  app.get('/rota', middleware1, middleware2, async (req, res) => { ... })
+
+----------------------------------------------------
+  HEADER DE AUTENTICACAO:
+----------------------------------------------------
+Padrao HTTP: Authorization: Bearer <token>
+  - "Bearer " e o prefixo (com espaco)
+  - o token JWT vem depois
+
+Para extrair o token:
+  "Bearer eyJhbGci...".split(' ')  ->  ["Bearer", "eyJhbGci..."]
+  authHeader.split(' ')[1]         ->  "eyJhbGci..."
+
+----------------------------------------------------
+  FLUXO COMPLETO DE AUTENTICACAO:
+----------------------------------------------------
+  1. POST /cadastro  -> cria usuario com senha hashada
+  2. POST /login     -> valida credenciais, retorna { token }
+  3. GET /contatos   -> cliente envia header Authorization: Bearer <token>
+  4. Middleware      -> verifica token antes de chegar na rota
+  5. Se valido       -> next() -> rota executa
+  6. Se invalido     -> 401 retornado direto pelo middleware
+
+====================================================
+
+----------------------------------------------------
+19. FILTROS COM QUERY PARAMETERS E PRISMA WHERE
+----------------------------------------------------
+Query parameters sao enviados na URL apos o "?":
+  GET /contatos?nome=joao&status=ativo
+  req.query.nome   -> "joao"
+  req.query.status -> "ativo"
+  req.query.nome   -> undefined (se nao enviado)
+
+No Prisma, filtros sao passados via objeto `where` no findMany():
+  prisma.contato.findMany({ where: { status: 'ativo' } })
+
+Equivalente SOQL:
+  [SELECT Id, Nome__c FROM Contato__c WHERE Status__c = 'ativo']
+
+Filtro parcial por texto (equivalente ao LIKE '%joao%' do SOQL):
+  where: {
+    nome: {
+      contains: 'joao',
+      mode: 'insensitive'   // ignora maiusculas/minusculas
+    }
+  }
+
+Filtros condicionais — so filtrar se o parametro foi enviado:
+  const where = {}
+  if (req.query.nome)   where.nome   = { contains: req.query.nome, mode: 'insensitive' }
+  if (req.query.status) where.status = req.query.status
+
+  const contatos = await prisma.contato.findMany({ where })
+
+Se nenhum parametro for enviado, `where` fica {} (objeto vazio),
+e o Prisma retorna todos os registros — mesmo comportamento de antes.
+
+Adicionar campo ao schema requer migration:
+  1. Editar prisma/schema.prisma
+  2. npx prisma migrate dev --name nome-da-mudanca
+
+Novo campo com valor padrao (todos os registros existentes recebem o default):
+  status String @default("ativo")
+
+----------------------------------------------------
+20. OS TRES LUGARES QUE PRECISAM ESTAR SINCRONIZADOS
+----------------------------------------------------
+Ao adicionar/alterar um campo, TRES lugares precisam ficar iguais:
+
+  LUGAR                  | COMO ATUALIZA              | O QUE E
+  -----------------------|----------------------------|---------------------------
+  schema.prisma          | voce edita o arquivo       | a definicao dos modelos
+  Banco de dados         | npx prisma migrate dev     | as tabelas/colunas reais
+  Prisma Client (codigo) | npx prisma generate        | codigo gerado em runtime
+
+O Prisma Client e CODIGO GERADO — uma "fotografia" do schema usada pelo seu
+codigo em runtime. Se ele estiver desatualizado, o erro tipico e:
+
+  PrismaClientValidationError: Unknown argument `status`.
+  Available options are marked with ?.
+    id?, nome?, email?, telefone?   <- repare: o campo novo NAO aparece
+
+Isso significa: schema e banco tem o campo, mas o client gerado nao.
+
+Causa comum: o servidor estava rodando durante o migrate, segurando a versao
+antiga do client em memoria.
+
+Solucao:
+  1. Ctrl+C   (parar o servidor)
+  2. npx prisma generate
+  3. node index.js   (subir de novo)
+
+ATENCAO ao testar filtro por igualdade exata:
+  ?status=ativos  NAO casa com o valor "ativo" (sem s)
+  contains faz busca parcial; igualdade exige o valor identico.
+
+----------------------------------------------------
+21. RESUMO: FEATURE DE FILTRO IMPLEMENTADA
+----------------------------------------------------
+Rota GET /contatos com filtros opcionais via query params:
+
+  app.get('/contatos', async (req, res) => {
+    const where = {}
+    if (req.query.nome)   where.nome   = { contains: req.query.nome, mode: 'insensitive' }
+    if (req.query.status) where.status = req.query.status
+    const contatos = await prisma.contato.findMany({ where })
+    res.status(200).json(contatos)
+  })
+
+Testes:
+  GET /contatos                      -> todos
+  GET /contatos?nome=jo              -> nomes contendo "jo" (parcial, case-insensitive)
+  GET /contatos?status=ativo         -> status exatamente "ativo"
+  GET /contatos?nome=jo&status=ativo -> os dois filtros combinados (AND)
+
+====================================================
+
+----------------------------------------------------
+25. DESESTRUTURACAO (DESTRUCTURING) + REQUIRE
+----------------------------------------------------
+A linha:  const { Pool } = require('pg')  junta DOIS conceitos.
+
+1) require('pg') devolve um OBJETO (uma "caixa") com varias coisas dentro:
+     const pg = require('pg')
+     // pg = { Pool: [classe], Client: [classe], types: [...], ... }
+   Para usar o Pool sem atalho seria: pg.Pool
+
+2) O { Pool } do lado esquerdo e DESESTRUTURACAO: tira so a propriedade Pool
+   de dentro do objeto e cria uma variavel com esse nome.
+
+   As duas formas sao IDENTICAS:
+     // jeito longo
+     const pg   = require('pg')
+     const Pool = pg.Pool
+     // jeito curto (desestruturacao)
+     const { Pool } = require('pg')
+
+   As chaves { } aqui NAO criam um objeto — significam "abra a caixa e tire
+   so este item".
+
+Pegar mais de um item na mesma linha:
+     const { Pool, Client } = require('pg')   // tira os dois de uma vez
+
+Por que usar: a lib tem varias ferramentas, mas voce so precisa de uma.
+Em vez de carregar tudo e escrever pg.Pool toda vez, tira so o que usa.
+
+Equivalente Salesforce: e como puxar um campo de dentro de um sObject —
+no Apex voce escreve acc.Name; a desestruturacao do JS faz isso direto no
+momento de declarar a variavel. E so conveniencia para extrair pedacos de
+um objeto.
+
+Detalhes importantes da desestruturacao de OBJETO:
+  - A ordem NAO importa — casa pelo NOME, nao pela posicao:
+      const { Client, Pool } = require('pg')   // funciona igual a { Pool, Client }
+    (Diferente de array, onde a posicao manda: const [a, b] = [1, 2])
+  - O nome precisa bater com o que existe no objeto. Se errar a digitacao
+    (const { Poll } = ...), a variavel vem undefined — sem erro na hora,
+    so quebra depois quando voce tenta usar.
+
+RENOMEAR na desestruturacao (sintaxe com dois-pontos):
+     const { Pool: PgPool } = require('pg')
+     // le-se: pega "Pool" da caixa e me da com o nome "PgPool"
+     const pool = new PgPool({ ... })   // usa o nome novo
+
+  ATENCAO: depois de renomear, o nome antigo deixa de existir.
+  Usar Pool aqui daria erro "Pool is not defined" — so PgPool existe.
+
+  Para que serve:
+    1) Evitar conflito quando duas libs exportam o mesmo nome:
+         const { Client: PgClient }    = require('pg')
+         const { Client: RedisClient } = require('redis')
+    2) Dar um nome mais claro ao contexto (Pool -> PgPool).
+
+  Equivalente Salesforce: e como um ALIAS em SOQL —
+    SELECT Name aliasNome FROM Account
+  o dado e o mesmo, so o rotulo muda.
+
+====================================================
+
+----------------------------------------------------
+26. O ADAPTER DO PRISMA (PrismaPg) E A CORRENTE DE CONEXAO
+----------------------------------------------------
+A linha:  const { PrismaPg } = require('@prisma/adapter-pg')
+tem a MESMA estrutura ja vista: const { X } = require('...') tira so o X
+da caixa. O que muda e O QUE se importa e PARA QUE serve.
+
+@prisma/adapter-pg  -> pacote ADAPTADOR que liga o Prisma a biblioteca pg.
+PrismaPg            -> a peca que faz essa ponte (o "tradutor").
+
+Os personagens:
+  pg            -> sabe conversar com o PostgreSQL (manda SQL, recebe dados).
+  PrismaClient  -> e o que VOCE usa no codigo (prisma.contato.findMany()),
+                   mas nao fala direto com o pg.
+  PrismaPg      -> o tradutor no meio: pega o que o Prisma quer e entrega
+                   pro pg no formato que ele entende.
+
+No Prisma 7 o Prisma NAO fala mais direto com o banco — exige um adapter.
+Por isso as 3 linhas formam uma corrente:
+
+  const pool    = new Pool({ connectionString: process.env.DATABASE_URL })
+  const adapter = new PrismaPg(pool)        // tradutor "embrulha" o pg
+  const prisma  = new PrismaClient({ adapter })
+
+  Fluxo (de quem usa ate o banco):
+    voce -> prisma -> adapter (PrismaPg) -> pool (pg) -> PostgreSQL
+
+Por que existe (padrao Adapter): faz duas coisas incompativeis trabalharem
+juntas. PrismaPg "implementa a interface que o Prisma espera" usando o pg
+por baixo. Analogia: adaptador de tomada em viagem — parede (Postgres) e
+aparelho (Prisma) tem formatos diferentes; o adaptador encaixa os dois.
+
+PRECISAO (quem escreve o SQL): NAO e o adapter — e o proprio PrismaClient.
+  prisma.contato.findMany({ where:{ status:'ativo' } })
+     -> o PrismaClient GERA: SELECT * FROM "Contato" WHERE "status"='ativo'
+  Papeis exatos:
+    prisma   -> GERA o SQL (conhece o schema, monta a query)
+    adapter  -> ENCAIXA Prisma <-> pg: passa o SQL pronto pro pg no formato
+                que ele espera e converte a resposta de volta pro Prisma.
+                (e "adaptador de tomada", nao "tradutor que escreve SQL")
+    pool/pg  -> EXECUTA o SQL no banco (fala a lingua do PostgreSQL)
+    banco    -> responde
+
+Equivalente Salesforce: nao ha conexao manual (a plataforma conecta voce ao
+banco). Mas o conceito de Adapter (classe que implementa uma interface para
+integrar partes incompativeis) e o mesmo design pattern de OO.
+
+POR QUE new PrismaClient({ pool }) NAO funciona no Prisma 7:
+  A incompatibilidade esta na ENTRADA do Prisma, nao no banco.
+  O PrismaClient so aceita receber um "adapter" (o formato que PrismaPg cria);
+  o pool cru tem outro formato e nao encaixa. A conversa quebra antes mesmo
+  de chegar no banco.
+    new PrismaClient({ pool })     -> ERRO (Prisma nao reconhece pool)
+    new PrismaClient({ adapter })  -> OK
+  Quem ja fala a lingua do Postgres e o pool (pg); ele nao precisa de traducao.
+
+====================================================
+
+----------------------------------------------------
+27. @prisma/client E CODIGO GERADO (PrismaClient)
+----------------------------------------------------
+A linha:  const { PrismaClient } = require('@prisma/client')
+Estrutura ja conhecida (desestruturacao + require). PrismaClient e o objeto
+que VOCE usa pra falar com o banco: prisma.contato.findMany(), etc.
+
+DIFERENCA-CHAVE deste pacote: ele e CODIGO GERADO.
+  - pg, express, bcrypt -> vem prontos do npm install, nunca mudam sozinhos.
+  - @prisma/client      -> parte dele e gerada a partir do SEU schema.prisma,
+                           pelo comando: npx prisma generate
+
+  Por isso prisma.contato e prisma.usuario existem e conhecem os campos de
+  cada model (nome, email, status...). O codigo foi escrito sob medida pros
+  seus modelos. Se houvesse model Produto, existiria prisma.produto.
+
+  O PrismaClient importado e uma "FOTOGRAFIA" do schema no momento do ultimo
+  generate. Foto velha = nao conhece campos novos.
+
+LIGACAO COM O BUG "Unknown argument 'status'":
+  1. status adicionado no schema.prisma   (ok)
+  2. aplicado no banco via migration       (ok)
+  3. ESQUECEU npx prisma generate          -> client continua na versao antiga
+  Resultado: schema e banco tem o campo, mas o client gerado nao -> erro.
+
+Equivalente Salesforce: parecido com os tipos de sObject gerados. Ao criar
+Status__c, o Apex passa a reconhecer registro.Status__c automaticamente,
+porque a plataforma "regenera" os tipos nos bastidores. Diferenca: no
+Salesforce e automatico/invisivel; no Prisma VOCE roda o generate (e quando
+esquece, vem o erro acima).
+
+====================================================
+
+----------------------------------------------------
+28. AS 3 LINHAS new ... (pontos faceis de confundir)
+----------------------------------------------------
+Erros de "direcao" e de "onde as coisas moram" que e facil cometer:
+
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+    NAO e "guardar o texto do DATABASE_URL numa variavel".
+    pool e um OBJETO VIVO que gerencia conexoes com o banco.
+    A DATABASE_URL e so o ENDERECO (onde/como conectar).
+    Analogia: voce nao guardou o endereco da pizzaria — voce contratou um
+    entregador (pool) e deu o endereco a ele. O entregador vai e volta do banco.
+
+  const adapter = new PrismaPg(pool)
+    A direcao e Prisma -> adapter -> pool -> banco.
+    O adapter EMBRULHA o pool para o Prisma conseguir usa-lo.
+    Traduz o pedido do Prisma PARA o pool (nao o que vem DO pool).
+
+  const prisma = new PrismaClient({ adapter })
+    O schema JA esta dentro do PrismaClient (codigo gerado pelo generate).
+    Esta linha NAO passa o schema pro adapter.
+    Ela cria o prisma (que ja conhece contato/usuario) e diz: "use este
+    adapter para chegar no banco". O adapter aqui e so a ROTA de conexao.
+
+Resumo em uma linha cada:
+  pool    -> cria o gerenciador de conexoes, usando o endereco do .env
+  adapter -> embrulha o pool para o Prisma conseguir usa-lo
+  prisma  -> o cliente (que ja conhece o schema) + a rota (adapter) ate o banco
+
+====================================================
+
+----------------------------------------------------
+29. REGRA DAS CHAVES { } NO REQUIRE + EXPRESS EM DETALHE
+----------------------------------------------------
+A presenca ou ausencia das chaves diz como o pacote exporta:
+
+  SEM { }  -> pega o pacote INTEIRO (seja la o que for):
+     const express = require('express')   // o "tudo" e uma FUNCAO
+     const bcrypt  = require('bcrypt')     // o "tudo" e um OBJETO com metodos
+                                           //   (bcrypt.hash, bcrypt.compare)
+     -> a licao nao e "func ou objeto"; e: NAO escolhi um pedaco, levei tudo.
+
+  COM { }  -> tira SO UM ITEM de dentro (o pacote exporta varios):
+     const { Pool } = require('pg')        // tira so Pool
+     const { z }    = require('zod')       // tira so z (item, nao "modulo")
+
+Tabela:
+  const express = require('express')  | sem  | pacote inteiro (funcao)
+  const bcrypt  = require('bcrypt')   | sem  | pacote inteiro (objeto/metodos)
+  const { Pool } = require('pg')      | com  | tira so o Pool de dentro
+  const { z }    = require('zod')     | com  | tira so o z de dentro
+
+EXPRESS - as duas linhas:
+  const express = require('express')   // express agora guarda uma FUNCAO
+  const app     = express()            // os () CHAMAM a funcao -> devolve a app
+
+  app e o OBJETO CENTRAL do servidor. Tudo pendura nele:
+    app.use(express.json())   // registra middleware
+    app.get('/contatos', ...) // registra rota
+    app.listen(3000, ...)     // liga o servidor
+
+  Papel do app: e o "recepcionista" do servidor. Recebe toda requisicao que
+  chega na porta, olha o metodo (GET/POST...) e o caminho (/contatos) e
+  decide qual codigo seu vai responder.
+
+Equivalente Salesforce: nao ha servidor para criar (a plataforma e o
+servidor). No Apex voce escreve @RestResource(urlMapping='/contatos') e a
+Salesforce roteia/recebe/responde por baixo, invisivel. O app do Express e
+essa MESMA infraestrutura, mas explicita e na sua mao.
+
+----------------------------------------------------
+  O APP EM DETALHE:
+----------------------------------------------------
+O que o app GUARDA dentro de si:
+  1. uma lista de "regras" (rotas + middlewares) — comeca vazia
+  2. metodos para montar essas regras (app.get, app.post, app.use)
+  3. a capacidade de ligar o servidor (app.listen)
+Analogia: um "livro de instrucoes do recepcionista" que voce preenche.
+
+TRABALHO do app = direcionador de trafego (router). Toda requisicao que
+chega na porta passa por ele, que pergunta:
+  - qual o METODO? (GET/POST/PUT/DELETE)
+  - qual o CAMINHO? (/contatos, /login, /contatos/5)
+Com isso acha a regra certa e executa seu codigo. Se nada casar -> 404 sozinho.
+
+Os metodos do app sao de DOIS grupos:
+  GRUPO 1 - REGISTRAR regras (so escreve no "livro", nao atende ainda):
+     app.use(express.json())     // registra middleware
+     app.get('/contatos', ...)   // registra rota
+     app.post('/login', ...)     // registra rota
+     -> por isso a ORDEM importa (use antes das rotas).
+
+  GRUPO 2 - ATIVAR o servidor (abre a porta de verdade):
+     app.listen(3000, () => ...)
+     -> por isso e a ULTIMA linha: o livro precisa estar completo antes de
+        abrir as portas ao publico.
+
+Fluxo de uma requisicao POST /contatos:
+  chega na porta -> app -> express.json() le o corpo (req.body)
+                 -> app casa metodo+caminho -> acha a regra
+                 -> executa autenticar -> (req,res)=>{ cria contato }
+                 -> res.status(201).json(...) volta pro cliente
+
+Equivalente Salesforce: a plataforma E o app. @HttpGet/@HttpPost +
+urlMapping fazem o mesmo roteamento, mas de forma DECLARATIVA/automatica
+(anotacoes @). No Express voce monta o direcionador na mao e ate decide
+quando ele liga (app.listen).
+
+Em uma frase: o app e o objeto que guarda todas as rotas/middlewares e
+direciona cada requisicao que chega para o codigo certo.
+
+----------------------------------------------------
+  app.use(express.json()) EM DETALHE:
+----------------------------------------------------
+Sao duas coisas aninhadas (de dentro pra fora):
+
+  express.json() -> middleware pronto do Express. Le o CORPO (body) da
+  requisicao e transforma em objeto JavaScript.
+    Por que precisa: o corpo de um POST chega como TEXTO CRU (bytes), nao
+    como objeto. O Node sozinho nao sabe que aquilo e JSON.
+      corpo cru:  '{"nome":"Ana"}'
+         |  express.json() converte
+      req.body:   { nome: 'Ana' }
+    Sem essa linha, req.body vem UNDEFINED nas rotas POST/PUT.
+
+  app.use(...) -> grupo "registrar". Coloca o middleware no "livro" para
+  rodar em TODA requisicao.
+    Linha inteira: "registra o tradutor de JSON para toda requisicao".
+
+  app.use(fn)        -> roda em toda requisicao (qualquer metodo/caminho)
+  app.get('/x', fn)  -> roda so em GET no caminho /x
+
+  Por que vem ANTES das rotas: middlewares rodam na ORDEM registrada. O
+  req.body precisa estar pronto antes da rota usa-lo.
+    app.use(express.json())     // 1o: preenche req.body
+    app.post('/contatos', ...)  // 2o: ja encontra req.body pronto
+
+  Equivalente Salesforce: e o JSON.deserialize(req.requestBody, ...) do Apex
+  REST — pega o corpo cru e vira objeto. Diferenca: no Apex voce chama em
+  cada metodo; no Express registra UMA vez (app.use) e vale pra tudo.
+
+----------------------------------------------------
+  POR QUE app.listen(...) FICA NO FINAL:
+----------------------------------------------------
+Regra: REGISTRA tudo primeiro, ABRE a porta por ultimo.
+
+O codigo roda de cima pra baixo. Cada app.use/app.get/app.post vai
+PREENCHENDO a lista de regras do app. O app.listen(3000) e o que ABRE a
+porta e passa a ACEITAR requisicoes de verdade.
+
+Analogia (restaurante abrindo):
+  app.use(...)     -> posiciona os garcons (middlewares)
+  app.get/post(...)-> escreve os pratos no cardapio (rotas)
+  app.listen(3000) -> DESTRANCA A PORTA (deixa clientes entrarem)
+Destrancar antes de escrever o cardapio = cliente pede prato que nao existe.
+
+Se uma rota fosse registrada DEPOIS do listen:
+  app.listen(3000)            // porta aberta, ja aceita requisicoes
+  app.get('/contatos', ...)   // registrada tarde demais
+-> existiria uma janela com a porta aberta e a rota ainda fora do livro;
+   uma requisicao nesse intervalo levaria 404.
+
+Por isso o listen e a ULTIMA linha: garante o livro 100% completo antes de
+abrir as portas.
+
+----------------------------------------------------
+  CORRECAO: app.listen NAO mostra a rota achada
+----------------------------------------------------
+Confusao comum: achar que o app.listen(...) imprime na tela a rota que o app
+encontrou. NAO e isso.
+
+  app.listen(3000, () => console.log('Servidor rodando na porta 3000'))
+
+  - app.listen faz UMA coisa: liga o servidor e abre a porta. UMA vez so,
+    quando voce roda node index.js.
+  - o console.log dentro dele roda UMA vez (no boot). E so um aviso de
+    "estou no ar". NAO tem relacao com rotas.
+  Prova: ao subir, a mensagem aparece 1x; depois 50 requisicoes no Postman
+  NAO repetem a mensagem.
+
+Quem acha a rota: o proprio APP, internamente e automaticamente, a CADA
+requisicao — e em SILENCIO (nao imprime nada).
+
+  Acao                  | Quando        | Mostra na tela?
+  ----------------------|---------------|------------------
+  app.listen(3000, cb)  | 1x no boot    | sim, 1 vez
+  roteamento do app     | toda req      | nao, silencioso
+
+Se quiser VER a rota a cada requisicao, VOCE escreve num middleware:
+  app.use((req, res, next) => {
+    console.log(`Chegou: ${req.method} ${req.url}`)
+    next()
+  })
+Quem imprime e o SEU codigo, nao o app.listen. O Express nao faz isso sozinho.
+
+Frase corrigida: app.listen LIGA o servidor e o callback avisa 1x que subiu;
+quem acha a rota e o app, automatico e sem mostrar nada na tela.
+
+====================================================
+
+----------------------------------------------------
+30. ZOD - MODELO MENTAL (definicao dos schemas)
+----------------------------------------------------
+(Complementa as secoes 19-21. Foco aqui: COMO se DEFINE o schema. O USO nas
+rotas e o safeParse — ver secao 19.)
+
+PROBLEMA: o req.body traz o que o CLIENTE quis mandar (lixo, vazio, tipo
+errado, campo a mais). O Zod e o PORTEIRO que confere antes de usar o dado.
+
+SCHEMA = molde / contrato. Analogia: forma de bolo — define o formato 1x,
+depois passa qualquer massa (req.body) por ela pra ver se encaixa.
+  IMPORTANTE: criar o schema NAO valida nada. So define o molde. A validacao
+  acontece no safeParse, dentro das rotas.
+
+z.object({ campo: regra, ... }) -> descreve um objeto campo a campo.
+
+TIJOLOS usados:
+  z.string()         -> tem que ser texto
+  z.email()          -> formato de email completo (algo@dominio.com)
+  .min(n, 'msg')     -> minimo de n caracteres (encadeado apos o tipo)
+  .regex(/.../,'msg')-> tem que casar com o padrao
+  2o argumento 'msg' = mensagem de erro se aquela regra falhar.
+
+ENCADEAMENTO acumula regras no MESMO campo (precisa satisfazer TODAS):
+  senha: z.string().min(8,..).regex(/[a-zA-Z]/,..).regex(/[0-9]/,..)
+         .regex(/[^a-zA-Z0-9]/,..)
+  -> 8+ caracteres E uma letra E um numero E um caractere especial.
+
+QUANDO PRECISA DE .min(1) (e quando NAO):
+  So adicione .min(1) quando o tipo sozinho deixaria passar string vazia "".
+    nome  (z.string()) -> "" e texto, PASSARIA -> precisa de .min(1) p/ barrar
+    email (z.email())  -> "" NAO e email valido -> z.email() ja barra,
+                          .min(1) seria redundante
+  Regra: z.email() e mais "apertado" que z.string() — ja recusa o vazio.
+
+Equivalente Salesforce:
+  tipo do campo (Text/Number/Email) -> z.string()/z.number()/z.email()
+  campo Required                    -> padrao no Zod (todo campo obrigatorio)
+  Validation Rule                   -> .min(), .regex(), etc.
+  Diferenca: no SF e por telas; no Zod e codigo versionado/testavel.
+
+====================================================
+
+----------------------------------------------------
+31. ZOD - safeParse (USO do schema na rota)
+----------------------------------------------------
+Fecha o ciclo: definir o molde (sec 30) -> passar o req.body por ele.
+
+  const resultado = usuarioSchema.safeParse(req.body)
+
+safeParse joga a "massa" (req.body) na "forma" (schema) e devolve um
+OBJETO-RELATORIO (nao os dados direto). Dois formatos possiveis:
+  { success: true,  data:  { ...dados validados... } }
+  { success: false, error: { issues: [ ...problemas... ] } }
+Ou vem data OU vem error, nunca os dois. success diz qual voce recebeu.
+
+parse vs safeParse:
+  .parse(dado)     -> LANCA excecao se falhar (precisa try/catch)
+  .safeParse(dado) -> NAO quebra; retorna { success:false, ... }
+  Escolhe-se safeParse p/ controlar o fluxo com um if (mais limpo).
+  Ponte SF: parse = deixar DmlException estourar; safeParse = checar
+  Database.SaveResult.isSuccess() antes de seguir.
+
+O PORTEIRO:
+  if (!resultado.success) {          // "se NAO deu sucesso" (! inverte)
+    ... monta erros ...
+    return res.status(400).json({ erros })   // 400 = erro do CLIENTE
+  }
+  O return e ESSENCIAL: sem ele, o codigo seguiria e salvaria dado invalido.
+
+FORMATAR os erros:
+  const erros = resultado.error.issues.map((problema) => ({
+    campo:    problema.path[0],     // nome do campo que falhou ('senha')
+    mensagem: problema.message,     // a msg escrita no schema
+  }))
+  - issues = ARRAY com TODOS os problemas (Zod nao para no 1o).
+  - .map transforma cada item num formato simples.
+  - path e array (campos aninhados teriam caminho maior); [0] pega o 1o nivel.
+  PEGADINHA: (problema) => ({ ... }) — os parenteses em volta de { } sao
+  obrigatorios; sem eles o JS acha que { e inicio de bloco, nao de objeto.
+
+DEPOIS do if: usar resultado.data, NAO req.body.
+  resultado.data = versao FINAL aprovada (validada e, se houver .trim()/
+  .toLowerCase() no schema, ja tratada).
+  req.body       = rascunho cru, nao confiavel.
+  Bonus de seguranca: resultado.data so contem os campos declarados no
+  molde — campos extras que o cliente mandar sao descartados.
+
+Ciclo completo do Zod:
+  1. DEFINIR molde:    const schema = z.object({...})       (topo, 1 vez)
+  2. PASSAR pelo molde: const r = schema.safeParse(req.body) (na rota)
+  3. CHECAR:           if (!r.success) -> 400 com os erros
+  4. USAR o limpo:     segue com r.data (nunca mais req.body)
+
+====================================================
+
+----------------------------------------------------
+32. MIDDLEWARE autenticar EM DETALHE (linha a linha)
+----------------------------------------------------
+(Complementa a sec 23. Foco aqui: o "porque" de cada linha.)
+
+IDEIA: o "seguranca na porta". Pergunta "tem cracha (token) valido?".
+  cracha valido -> next() -> deixa entrar (rota executa)
+  sem/falso     -> 401   -> barra (rota nem roda)
+
+  function autenticar(req, res, next) {
+
+Assinatura (req, res, next). O novo e o NEXT = funcao "pode passar adiante".
+REGRA DE OURO: o middleware TEM que fazer uma de duas coisas — chamar next()
+OU responder com res. Se nao fizer nenhuma, a requisicao TRAVA (timeout).
+
+  const authHeader = req.headers.authorization
+
+Token chega no header HTTP "Authorization: Bearer eyJ...".
+
+  if (!authHeader) { return res.status(401).json({ erro: 'Token nao informado' }) }
+
+1a checagem: veio o header? Se nao, 401 e ENCERRA com return (sem o return,
+seguiria e quebraria ao ler token inexistente). 401 = nao autenticado.
+
+  const token = authHeader.split(' ')[1]
+
+Header e "Bearer eyJ..." (2 palavras). split(' ') -> ["Bearer","eyJ..."];
+[1] pega o token. "Bearer" ([0]) e so um rotulo padrao do HTTP.
+
+  try { jwt.verify(token, process.env.JWT_SECRET); next() }
+  catch (e) { return res.status(401).json({ erro: 'Token invalido' }) }
+
+jwt.verify confere DUAS coisas:
+  1. a ASSINATURA bate? (token assinado com o SEU JWT_SECRET, nao forjado)
+  2. ainda esta VALIDO? (nao passou do expiresIn: '8h' definido no login)
+E "tudo ou nada": se algo estiver errado, LANCA EXCECAO (nao retorna false).
+Por isso o try/catch:
+  token ok          -> verify passa -> next() libera a rota
+  falso/expirado    -> verify lanca -> cai no catch -> 401
+O try/catch transforma a excecao numa resposta amigavel (nao derruba o server).
+
+  CONTRASTE: Zod safeParse NAO lanca (checa com if). jwt.verify LANCA (precisa
+  try/catch). Usa-se o estilo que cada biblioteca oferece.
+
+next() vs return res:
+  caminho de ERRO    -> return res.status(401)... (o middleware MESMO responde)
+  caminho de SUCESSO -> next() (NAO responde; passa a bola pra PROXIMA etapa,
+                        o handler da rota, que vai responder depois)
+  Esteira: requisicao -> autenticar --next()--> handler --> res.json(...)
+  Cada elo: responde (esteira para) OU chama next() (bola segue).
+  next so existe em MIDDLEWARE. Handler de rota normal nao recebe next — ele
+  e o FIM da esteira (sempre responde).
+
+USO (por rota, de proposito):
+  app.get('/contatos', autenticar, async (req, res) => { ... })
+  /login e /cadastro NAO usam autenticar — sao elas que GERAM o token
+  (exigir token nelas seria paradoxo: precisaria estar logado pra logar).
+
+Equivalente Salesforce: no SF a plataforma valida sessao/OAuth antes de
+qualquer Apex rodar (invisivel). autenticar e voce reconstruindo na mao esse
+"guard" de sessao: checar credencial e so entao liberar a execucao.
+
+====================================================
+
+----------------------------------------------------
+33. COMO O TOKEN NASCE: bcrypt + jwt.sign (cadastro e login)
+----------------------------------------------------
+(Complementa a sec 22. Foco: o "porque" de cada linha e o ciclo entre rotas.)
+
+ROTA /cadastro -------------------------------------------------------------
+  const hash = await bcrypt.hash(resultado.data.senha, 10)
+  - NUNCA guarda a senha real. hash = embaralhada IRREVERSIVEL.
+      "teste@1111" -> "$2b$10$xK9...8aXq"
+  - await: hash e LENTO de proposito (dificulta forca bruta) -> assincrono.
+  - 10 = salt rounds (peso do calculo). Maior = mais lento e seguro. 10 = padrao.
+
+  data: { email: ..., senha: hash }   // no campo "senha" vai o HASH
+  res.status(201).json({ id, email }) // devolve so o seguro; senha JAMAIS sai
+
+ROTA /login (3 etapas) -----------------------------------------------------
+  1) achar usuario:
+     const usuario = await prisma.usuario.findUnique({ where: { email } })
+     if (!usuario) return 401  // email e @unique -> da pra usar findUnique
+
+  2) conferir senha:
+     const senhaCorreta = await bcrypt.compare(senhaDigitada, usuario.senha)
+     if (!senhaCorreta) return 401
+
+  3) emitir token:
+     const token = jwt.sign({ userId: usuario.id }, JWT_SECRET, { expiresIn: '8h' })
+     res.status(200).json({ token })
+
+jwt.sign recebe 3 coisas:
+  1. payload { userId } -> o que vai DENTRO do token. NUNCA senha/dado
+     sensivel (payload e LEGIVEL por qualquer um; so nao e modificavel sem
+     o segredo).
+  2. JWT_SECRET -> chave que ASSINA. E o MESMO segredo do jwt.verify no
+     autenticar -> por isso combinam.
+  3. { expiresIn: '8h' } -> validade do cracha.
+
+SEGURANCA - mensagem generica:
+  usuario inexistente E senha errada -> MESMA msg 'Email ou senha invalidos'.
+  Proposital: msgs diferentes revelariam quais emails existem (atacante
+  testaria e veria a msg mudar).
+
+COMO bcrypt.compare FUNCIONA (sem des-hashear):
+  Refaz o hash da senha digitada e compara com o hash salvo. NUNCA reverte.
+  O SALT (tempero aleatorio): bcrypt poe um valor aleatorio em cada hash, entao
+  a MESMA senha gera hashes DIFERENTES a cada bcrypt.hash:
+      hash("123456") -> "$2b$10$AAAA..."   // e numa proxima vez "$2b$10$BBBB..."
+  O salt fica GUARDADO DENTRO do proprio hash. compare entao:
+    1. extrai o salt do hash salvo no banco
+    2. aplica esse MESMO salt na senha digitada
+    3. compara os resultados
+  Por isso NUNCA se compara senha com === (hashes seriam diferentes);
+  sempre bcrypt.compare.
+
+CICLO COMPLETO da autenticacao (os 3 pedacos conversam):
+  /cadastro: senha --bcrypt.hash--> guarda HASH no banco
+  /login:    senha --bcrypt.compare(digitada, hash)--> bate?
+             sim --> jwt.sign(userId, SEGREDO) --> TOKEN --> cliente
+  /contatos: cliente manda token --autenticar: jwt.verify(token, SEGREDO)--> ok -> next()
+  O JWT_SECRET e o fio que costura tudo: sign (login) e verify (autenticar)
+  usam o MESMO segredo. Se nao fosse o mesmo, nenhum token passaria.
+
+Equivalente Salesforce: a plataforma faz hash de senha, politica de senha e
+sessao por voce. Aqui voce reconstroi o "provider de identidade" na mao. O
+JWT equivale ao session token / OAuth token que o SF emite no login e que
+vai em toda chamada seguinte.
+
+====================================================
+
+----------------------------------------------------
+34. ROTAS CRUD: os 3 lugares de input + metodos Prisma
+----------------------------------------------------
+(Consolida secoes 4, 16, 19-24 na visao linha-a-linha.)
+
+OS 3 LUGARES DE ONDE VEM O DADO no req:
+  req.params -> parte fixa da rota (:id)   /contatos/5      -> req.params.id  "5"
+  req.query  -> depois do ? na URL         /contatos?nome=ana -> req.query.nome "ana"
+  req.body   -> corpo JSON (POST/PUT)      { "nome":"Ana" } -> req.body.nome   "Ana"
+  Mental:
+    params -> "qual recurso?" (id especifico)
+    query  -> "filtra/ajusta a busca" (sempre OPCIONAL)
+    body   -> "os dados pra criar/atualizar"
+  ATENCAO: params e query chegam SEMPRE como STRING.
+    Precisa Number() so quando o campo no banco e numerico (Int).
+      7 (id, Int)       -> Number(req.params.id)  // texto != numero
+      ativo (status,Str)-> usa direto             // texto == texto
+
+METODOS PRISMA por rota:
+  listar    findMany()   -> varios (array)
+  buscar 1  findUnique() -> um por campo unico (objeto OU null)
+  criar     create()     -> insere (devolve o criado, com id)
+  atualizar update()     -> altera (LANCA erro se nao existe)
+  deletar   delete()     -> remove (LANCA erro se nao existe)
+  Diferenca-chave: findUnique devolve NULL (checa com if -> 404);
+  update/delete LANCAM erro (ideal: try/catch -> 404).
+
+GET /contatos (filtros + paginacao):
+  const where = {}                          // comeca vazio
+  if (req.query.nome)   where.nome = { contains:.., mode:'insensitive' } // LIKE
+  if (req.query.status) where.status = req.query.status                  // igualdade
+  // so adiciona filtro SE o cliente mandou; sem nada -> {} -> todos
+  const limite = Number(req.query.limite) || 10   // || = padrao se vazio
+  const pagina = Number(req.query.pagina) || 1
+  const skip   = (pagina - 1) * limite
+  findMany({ where, skip, take: limite })   // filtro + paginacao na MESMA query
+  try/catch -> 500 (erro do SERVIDOR, diferente de 400/401 do cliente)
+
+GET /contatos/:id (404):
+  const id = Number(req.params.id)
+  const contato = await prisma.contato.findUnique({ where: { id } })
+  if (!contato) return res.status(404)...   // findUnique deu null
+  res.status(200).json(contato)
+
+POST /contatos (ORDEM: limpar -> validar -> criar):
+  if (req.body.telefone) req.body.telefone = req.body.telefone.replace(/\D/g,'')
+  const r = contatoSchema.safeParse(req.body)
+  if (!r.success) return 400...
+  await prisma.contato.create({ data: r.data })   // dado validado, nao req.body
+  res.status(201)...                                // 201 = criado
+  -> limpar ANTES de validar: senao telefone com mascara reprova no regex.
+
+PUT /contatos/:id  -> quase igual ao POST (limpa+valida), troca create por
+  update({ where:{ id }, data: r.data }).
+DELETE /contatos/:id -> Number(id) + prisma.contato.delete({ where:{ id } }).
+  MELHORIA PENDENTE: update e delete estao sem try/catch -> id inexistente
+  estoura 500 em vez de 404.
+
+====================================================
