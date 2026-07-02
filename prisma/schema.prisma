@@ -12,15 +12,31 @@ datasource db {
 }
 
 model Contato {
-  id  Int  @id @default(autoincrement())
-  nome  String
-  email String @unique 
-  telefone String
-  status String @default("ativo") 
+  id             Int          @id @default(autoincrement())
+  nome           String
+  email          String       @unique
+  telefone       String
+  status         String       @default("ativo")
+  deals          Deal[]
+  organizationId Int
+  organization   Organization @relation(fields: [organizationId], references: [id])
 }
 
 model Usuario {
   id    Int    @id @default(autoincrement())
   email String @unique
   senha String
+}
+
+model Organization {
+  id       Int       @id @default(autoincrement())
+  nome     String
+  contatos Contato[]
+}
+
+model Deal {
+  id        Int     @id @default(autoincrement())
+  valor     Decimal @db.Decimal(10, 2)
+  contatoId Int
+  contato   Contato @relation(fields: [contatoId], references: [id])
 }

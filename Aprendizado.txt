@@ -1358,3 +1358,776 @@ DELETE /contatos/:id -> Number(id) + prisma.contato.delete({ where:{ id } }).
   estoura 500 em vez de 404.
 
 ====================================================
+
+----------------------------------------------------
+35. PRISMA - RELACIONAMENTOS ENTRE TABELAS (1-para-muitos)
+----------------------------------------------------
+DIFERENCA-CHAVE vindo do Salesforce:
+  No SF voce cria UM campo Lookup/Master-Detail no objeto filho e a
+  plataforma cria a related list reversa sozinha (invisivel).
+  No Prisma voce descreve a relacao nos DOIS lados do MODELO, mas o banco
+  guarda so UMA coluna real: a foreign key (FK) no lado "filho/muitos".
+
+DOIS TIPOS DE CAMPO num model (so um vira coluna no banco):
+  CAMPO                         | Coluna no banco? | Pra que serve
+  ------------------------------|------------------|--------------------------
+  FK escalar (organizationId Int)| SIM (coluna real)| guarda o id do pai (= Lookup do SF)
+  campo de relacao (organization | NAO              | atalho pro Prisma NAVEGAR ate o
+    Organization @relation(...)) |                  | objeto pai no codigo
+  lista no lado "um" (contatos   | NAO              | atalho pra navegar ate os filhos
+    Contato[])                   |                  | (Prisma deduz pelo outro lado)
+
+A REGRA 1-PARA-MUITOS (ex: 1 Organization tem N Contatos):
+  Lado "muitos" (Contato) -> DOIS campos:
+    organizationId Int                                          // a FK escalar
+    organization   Organization @relation(fields: [organizationId], references: [id])
+  Lado "um" (Organization) -> UM campo LISTA:
+    contatos Contato[]    // o [] = "muitos"; sem @relation, sem coluna no banco
+
+  @relation(fields: [organizationId], references: [id]) leitura:
+    fields     -> qual campo DESTE model guarda a FK (organizationId)
+    references -> qual campo do OUTRO model ele aponta (id da Organization)
+  Equivale a "este Lookup aponta pro campo Id daquele objeto".
+
+OS DOIS LADOS SAO OBRIGATORIOS (o Prisma valida):
+  Se um lado tem @relation, o OUTRO lado PRECISA existir pra fechar o par.
+  Esquecer a lista no lado "um" gera erro no prisma validate/format:
+    Error validating field `contato` in model `Deal`: missing an opposite
+    relation field on `Contato`.
+  Diferente do SF (related list automatica), aqui voce declara os dois.
+
+CONVENCAO DE NOME:
+  campo lista (muitos) -> PLURAL: contatos Contato[], deals Deal[]
+  campo de relacao (um)-> singular: organization Organization
+  (so convencao de legibilidade: contato.deals le melhor que contato.deal)
+
+EXEMPLO DA CADEIA Organization (1)-<(N) Contato (1)-<(N) Deal:
+  model Organization {
+    id       Int       @id @default(autoincrement())
+    nome     String
+    contatos Contato[]                       // lado "um": lista
+  }
+  model Contato {
+    id             Int          @id @default(autoincrement())
+    nome           String
+    organizationId Int                       // FK escalar (lado muitos de Org)
+    organization   Organization @relation(fields: [organizationId], references: [id])
+    deals          Deal[]                    // lado "um" de Deal: lista
+  }
+  model Deal {
+    id        Int     @id @default(autoincrement())
+    valor     Int                            // ver secao 36 (dinheiro)
+    contatoId Int                            // FK escalar (lado muitos de Contato)
+    contato   Contato @relation(fields: [contatoId], references: [id])
+  }
+
+----------------------------------------------------
+36. NUNCA GUARDAR DINHEIRO COMO FLOAT
+----------------------------------------------------
+PROBLEMA: decimais em binario nao sao exatos.
+  0.1 + 0.2  -> 0.30000000000000004   (nao da 0.3)
+  Somando milhares de transacoes, os centavos "vazam". Float/Double e
+  PROIBIDO pra dinheiro.
+
+DUAS SOLUCOES CORRETAS:
+  A) Int guardando CENTAVOS:
+     R$ 19,90 -> guarda 1990 (multiplica por 100). Divide por 100 so pra
+     exibir. Simples e exato. E o padrao de fintechs (ex: Stripe).
+     Cuidado: voce precisa converter na entrada e na saida.
+  B) Decimal (tipo do Prisma):
+     valor Decimal @db.Decimal(10, 2)
+       10 = total de digitos; 2 = casas depois da virgula.
+     Le mais natural (19.90), mas no codigo vem como objeto Prisma.Decimal,
+     nao number puro.
+
+REGRA: valor Int so esta correto se voce TRATAR como centavos (1990 = R$19,90).
+  Se guardar 19 querendo "19 reais", perde os centavos -> use Decimal.
+
+Equivalente Salesforce: o tipo Currency/Number(scale=2) do SF ja cuida da
+precisao decimal por voce. Aqui voce escolhe a estrategia (centavos em Int
+ou Decimal) na mao.
+
+====================================================
+
+----------------------------------------------------
+37. O SQL GERADO POR RELACIONAMENTOS (lendo a migration.sql)
+----------------------------------------------------
+Abrir prisma/migrations/<ts>_<nome>/migration.sql mostra o SQL REAL que o
+Prisma escreveu a partir do schema. Descobertas ao criar Organization/Deal:
+
+CAMPOS DE RELACAO NAO VIRAM COLUNA (confirma secao 35):
+  A tabela Deal no SQL tem: id, valor, contatoId. NAO tem "contato".
+  O Contato ganhou so "organizationId", nao "organization" nem "deals".
+  Ou seja: @relation, e as listas [] sao ATALHOS do Prisma; o banco guarda
+  apenas a FK escalar (contatoId, organizationId).
+
+A FOREIGN KEY DE VERDADE:
+  ALTER TABLE "Deal" ADD CONSTRAINT "Deal_contatoId_fkey"
+    FOREIGN KEY ("contatoId") REFERENCES "Contato"("id") ...
+  Le-se: coluna contatoId de Deal REFERENCIA id de Contato.
+  E o @relation(fields:[contatoId], references:[id]) traduzido pra SQL.
+  Efeito: o banco IMPEDE criar Deal com contatoId inexistente (integridade
+  referencial garantida pelo banco, nao so pelo codigo).
+
+DECIMAL:
+  valor Decimal @db.Decimal(10, 2)  ->  "valor" DECIMAL(10,2) NOT NULL
+  (sem @db. o Prisma usaria um decimal gigante/padrao).
+
+ON DELETE / ON UPDATE (o Prisma adiciona sozinho na FK):
+  ON DELETE RESTRICT -> banco IMPEDE deletar o PAI se existir FILHO apontando
+                        pra ele (evita registros orfaos). Para deletar, remova
+                        ou reaponte os filhos ANTES.
+  ON UPDATE CASCADE  -> se o id do pai mudasse, as FKs dos filhos seriam
+                        atualizadas juntas (raro: id autoincrement nao muda).
+  Equivalente SF: o RESTRICT lembra o Lookup que bloqueia deletar o pai;
+  Master-Detail seria mais parecido com CASCADE no delete.
+
+A ARMADILHA DA COLUNA NOT NULL EM TABELA POPULADA (visto na pratica):
+  Adicionar "organizationId Int" (NOT NULL, sem default) numa tabela que ja
+  tem linhas gera o aviso no topo da migration:
+    "Added the required column ... without a default value. This is not
+     possible if the table is not empty."
+  Se a tabela tiver dados, a migration FALHA. Saidas:
+    A) resetar o banco (migrate reset) - ok em estudo, apaga dados
+    B) tornar a FK opcional (Int?) - contatos ficam sem organizacao
+    C) (producao) migration em etapas: adiciona opcional -> preenche -> torna
+       obrigatoria
+  Decisao de modelagem: "todo contato pertence a uma org" -> FK obrigatoria
+  (Int) + reset. "pode existir sem org" -> Int?.
+
+----------------------------------------------------
+38. DEBUG: P1000 AUTH FAILED x CONTAINER/PORTA ERRADA
+----------------------------------------------------
+Erro: P1000 Authentication failed against database server.
+  DIFERENTE de ECONNREFUSED (secao 22):
+    ECONNREFUSED -> ninguem atendeu na porta (container parado/porta errada)
+    P1000        -> alguem ATENDEU mas recusou o login (credencial nao bate)
+
+CAUSA ENCONTRADA (nao era senha): a DATABASE_URL apontava pra localhost:5434,
+mas quem estava PUBLICADO nessa porta era OUTRO container (de outro projeto).
+O container certo (roadmap-postgres) tinha subido SEM publicar a porta.
+
+PUBLICADO x EXPOSTO (ler o docker ps, coluna PORTS):
+  0.0.0.0:5435->5432/tcp  -> PUBLICADO: host:5435 ligado ao 5432 do container.
+                             Acessivel de fora (localhost).
+  5432/tcp  (sozinho)     -> so EXPOSTO internamente, NAO publicado no host.
+                             localhost NAO alcanca esse container.
+  Se faltar o "0.0.0.0:host->", o container nao recebe conexoes externas.
+
+O -p SO FUNCIONA NA CRIACAO do container. Nao da pra adicionar mapeamento de
+porta a um container existente -> precisa docker rm + docker run de novo.
+
+PEGADINHA POSTGRES_PASSWORD: so tem efeito na PRIMEIRA inicializacao (quando o
+PGDATA esta vazio). Se o diretorio de dados ja existia, a senha antiga
+permanece mesmo mudando a env var. (Nao era a causa aqui, mas e classico.)
+
+COMANDOS DE DIAGNOSTICO:
+  docker ps                          -> ver STATUS e PORTS de cada container
+  docker inspect <nome> --format '{{range .Config.Env}}{{println .}}{{end}}'
+                                     -> ver POSTGRES_USER/PASSWORD reais
+  docker exec -e PGPASSWORD=senha <nome> psql -h localhost -U admin -d db -c "SELECT 1;"
+     -> testa a credencial por TCP (com senha), isolando o Prisma. -h localhost
+        forca TCP; sem isso o socket local costuma ser "trust" e nao pede senha.
+
+CONSERTO APLICADO:
+  1. docker rm -f roadmap-postgres            (remove o quebrado)
+  2. docker run --name roadmap-postgres -e POSTGRES_USER=admin
+       -e POSTGRES_PASSWORD=senha123 -e POSTGRES_DB=roadmap
+       -p 5435:5432 -d postgres               (porta livre 5435, publicada)
+  3. .env: DATABASE_URL ...localhost:5434 -> 5435   (sincronizar, secao 11)
+  4. npx prisma migrate dev --name add-organization-deal
+
+POWERSHELL: quebrar comando em varias linhas exige backtick ` no fim de cada
+linha. Sem ele, cada linha vira um comando separado ("-e nao e reconhecido").
+Mais seguro escrever o docker run numa linha so.
+
+====================================================
+
+----------------------------------------------------
+39. NORMALIZACAO: NAO DUPLICAR DADO QUE JA EXISTE EM OUTRA TABELA
+----------------------------------------------------
+REGRA DE OURO: cada fato mora em UM lugar so. NAO guarde no Deal um campo
+"nomeContato" copiando o Contato.nome. O nome ja existe em Contato; o Deal
+guarda so a REFERENCIA (contatoId).
+
+PROBLEMA da copia (anomalia de atualizacao):
+  Contato "Ana Silva" tem 3 deals com nomeContato="Ana Silva". Ela vira
+  "Ana Souza". Voce atualiza Contato.nome, mas os 3 Deal.nomeContato ficam
+  desatualizados -> banco com dois valores conflitantes pra mesma pessoa.
+
+SOLUCAO: guardar a FK (contatoId) e BUSCAR o nome pela relacao quando precisar
+(via filtro de relacao ou include). Dado sempre fresco, nunca duplicado.
+
+Equivalente Salesforce: voce nao cria um campo texto "Nome do Contato" na
+Opportunity tendo um Lookup pro Contact -> usaria Contact__r.Name (navega a
+relacao) ou formula field. Copia texto apodrece quando o original muda.
+
+Pergunta-teste: precisa do email do contato numa tela de deals? NAO cria
+emailContato no Deal -> navega ate Contato.email pela relacao.
+
+----------------------------------------------------
+40. FILTRO DE RELACAO NO PRISMA (where atravessando tabelas)
+----------------------------------------------------
+Filtrar por um campo que esta em OUTRA tabela usa o CAMPO DE RELACAO no where.
+
+Campo direto (coluna do proprio model) -> filtro raso:
+  if (req.query.contatoId) where.contatoId = Number(req.query.contatoId)
+
+Campo de outra tabela (via relacao) -> filtro aninhado:
+  if (req.query.nomeContato)
+    where.contato = { nome: { contains: req.query.nomeContato, mode: 'insensitive' } }
+
+  Camadas (do Deal ate o campo do Contato):
+    where.contato          -> o CAMPO DE RELACAO (nao e coluna): "entre no Contato ligado"
+    { nome: ... }          -> campo dentro do Contato
+    { contains, mode }     -> a condicao de busca
+  O Prisma traduz isso num JOIN por baixo.
+
+  where.contato funciona porque "contato" e o campo @relation declarado no
+  schema. "where.nomeContato" NAO funciona (nao existe coluna) -> Unknown argument.
+
+Equivalente SOQL: WHERE Contato__r.Name LIKE '%ana%' (navegar com __r).
+
+----------------------------------------------------
+41. Decimal VOLTA COMO STRING NO JSON (nao number)
+----------------------------------------------------
+Ao dar res.json() num campo Decimal, ele serializa como STRING:
+  POST /deals {"valor":1990.50} -> resposta {"valor":"1990.5", ...}  (com aspas!)
+
+POR QUE: preservar precisao. Se virasse number, voltaria o erro de float
+(secao 36). No codigo, o valor e um objeto Prisma.Decimal, nao number puro.
+Pra fazer contas use os metodos do Decimal (.plus, .toNumber() so pra exibir).
+
+CODIGOS DE ERRO PRISMA (o e.code no catch, resumo pratico):
+  P2002 -> unique constraint (valor duplicado em campo @unique)
+  P2003 -> foreign key constraint (FK aponta pra pai inexistente / filho preso)
+  P2025 -> record not found (update/delete de id que nao existe)
+  Ramificar no e.code (nao no e.message) -> codigo e estavel; texto muda com
+  idioma/versao.
+
+----------------------------------------------------
+42. PADRAO CRUD COM RELACIONAMENTO (Organization/Deal) - RESUMO
+----------------------------------------------------
+As 5 rotas de cada model espelham o CRUD de Contato. O que muda com relacao:
+
+POST/PUT de filho (contato tem organizationId; deal tem contatoId):
+  precisam de try/catch com P2003 -> 400 "pai nao existe".
+DELETE de pai (Organization tem contatos; Contato tem deals):
+  try/catch com P2003 -> 409 "possui filhos atrelados".
+DELETE de folha (Deal - ninguem depende dele):
+  so P2025 -> 404. Sem P2003.
+Todas: findUnique -> 404 se null; update/delete -> P2025 no catch -> 404.
+
+FORMA CORRETA do try/catch (gabarito):
+  try {
+    const x = await prisma.model.operacao(...)   // operacao arriscada DENTRO
+    res.status(20X).json(x)                        // sucesso DENTRO do try
+  } catch (e) {
+    if (e.code === 'P2003') return res.status(...).json(...)
+    else if (e.code === 'P2025') return res.status(404).json(...)
+    else return res.status(500).json(...)
+  }
+  ERROS a evitar (cometidos e corrigidos):
+    - operacao arriscada FORA do try (catch fica inutil)
+    - const declarado dentro do try e usado fora (escopo de bloco -> ReferenceError)
+    - faltar return no ramo de erro -> resposta dupla ("headers already sent")
+
+====================================================
+
+----------------------------------------------------
+43. ROTAS ANINHADAS + include/select (carregar dados relacionados)
+----------------------------------------------------
+Por padrao findUnique/findMany traz SO as colunas do model (nada dos
+relacionamentos). Pra trazer dados ligados NUMA UNICA consulta:
+
+include -> "traga o model INTEIRO + os relacionados que eu listar":
+  prisma.organization.findUnique({ where:{id}, include:{ contatos:true } })
+  // resultado: { id, nome, contatos:[ {...todos os campos...} ] }
+
+select -> "traga APENAS os campos que eu listar" (lista de permissao):
+  prisma.contato.findUnique({ where:{id}, select:{ nome:true, deals:true } })
+  // resultado: { nome, deals:[...] }  (email/telefone/status NAO vem)
+
+  NAO misturar include e select no MESMO nivel (ou um ou outro).
+
+select ANINHADO -> escolher tambem os campos de CADA relacionado:
+  select: { nome:true, deals:{ select:{ id:true, valor:true } } }
+  // cada deal vem so com id e valor (sem contatoId etc.)
+
+POR QUE select importa (nao e so estetica):
+  - Seguranca: nao vaza campo sensivel sem querer (ex: cpf, salario).
+    include traria tudo; select voce controla o que sai.
+  - Performance: menos colunas trafegando = resposta mais leve.
+  px-motor usa select explicito nos repositories por isso.
+
+ROTA ANINHADA (expressa hierarquia pai/filho):
+  app.get('/organizacoes/:id/contatos', ...)  -> contatos DAQUELA org
+  req.params.id = id do PAI (a organizacao).
+  Forma A (include na org): 404 de brinde se org=null.
+  Forma B (findMany filtrando pela FK): so o array, mas [] nao distingue
+    "pai nao existe" de "pai sem filhos".
+
+BUG CLASSICO (cometido 2x): esquecer o await no findUnique.
+  const x = prisma.contato.findUnique(...)      // x = Promise (objeto)
+  Promise e OBJETO -> sempre TRUTHY -> if(!x) NUNCA dispara o 404, e
+  x.deals vem undefined. Rota responde 200 com corpo vazio (bug silencioso).
+  Correto: const x = await prisma.contato.findUnique(...)
+  Regra: toda vez que escrever "prisma." -> perguntar "cade o await?".
+
+TRUTHY / FALSY no JS (base do bug acima):
+  falsy (so estes 6): false, 0, "" , null, undefined, NaN
+  todo o resto e TRUTHY -> inclusive {} e [] e qualquer objeto/Promise.
+  Por isso findUnique com await e util: retorna o DADO (null se nao achou,
+  que e falsy) e o if(!x) funciona; sem await retorna a Promise (truthy).
+
+Equivalente Salesforce: include/select = subquery parent-child do SOQL:
+  SELECT Id, Name, (SELECT Valor__c FROM Deals__r) FROM Contato__c WHERE Id=:id
+  Uma consulta traz pai + filhos (em vez de duas idas ao banco).
+
+====================================================
+
+----------------------------------------------------
+44. MODULARIZACAO: express.Router() e SEPARACAO DE ARQUIVOS
+----------------------------------------------------
+Conforme o projeto cresce, colocar tudo no index.js fica inviavel.
+A solucao e separar rotas em arquivos por entidade, usando express.Router().
+
+O QUE E express.Router():
+  Um "mini-app" — aceita .get(), .post(), .put(), .delete() igual ao app,
+  mas de forma isolada. Depois voce "monta" no app principal.
+
+  // dentro do arquivo de rota
+  const { Router } = require('express')
+  const router = Router()
+
+  router.get('/', ...)      // em vez de app.get('/contatos', ...)
+  router.get('/:id', ...)   // em vez de app.get('/contatos/:id', ...)
+
+  module.exports = router
+
+  // no index.js
+  const contatosRouter = require('./src/routes/contacts.routes')
+  app.use('/contatos', contatosRouter)
+
+O prefixo ('/contatos') sai das rotas e vai pro app.use().
+O router so conhece o caminho RELATIVO: '/' e '/:id', nao '/contatos/:id'.
+Se deixar o prefixo dentro do router E no app.use(), a URL duplica:
+  /contatos/contatos (errado) em vez de /contatos (correto).
+
+ESTRUTURA DE PASTAS ADOTADA:
+  src/
+    lib/
+      prisma.js          <- exporta o PrismaClient (compartilhado entre rotas)
+    middleware/
+      auth.js            <- exporta a funcao autenticar
+    routes/
+      contacts.routes.js
+      organizations.routes.js
+      deals.routes.js
+      auth.routes.js     <- login e cadastro (sem autenticar)
+  index.js               <- so configuracao: imports, app.use, listen
+
+MODULO COMPARTILHADO (src/lib/prisma.js):
+  Toda rota precisa do prisma. Em vez de criar um PrismaClient em cada
+  arquivo (errado — conexoes multiplas), cria-se UM arquivo que exporta
+  a instancia unica:
+    // prisma.js
+    const prisma = new PrismaClient({ adapter })
+    module.exports = prisma
+
+    // em qualquer rota
+    const prisma = require('../lib/prisma')
+
+  Equivalente Salesforce: e como uma classe utilitaria (DatabaseHelper.cls)
+  que todo mundo importa, em vez de cada classe abrir sua propria conexao.
+
+MODULE.EXPORTS E REQUIRE (dois modos de exportar):
+
+  MODO 1 - exportar UM valor direto:
+    module.exports = autenticar           // exporta a funcao diretamente
+    const autenticar = require('./auth')  // importa SEM desestruturacao
+
+  MODO 2 - exportar OBJETO com varios itens:
+    module.exports = { autenticar, autorizar }   // exporta objeto
+    const { autenticar } = require('./auth')     // importa COM desestruturacao
+
+  ERRO CLASSICO: misturar os modos.
+    module.exports = autenticar          // Modo 1 (valor direto)
+    const { autenticar } = require(...)  // ERRADO: espera objeto, recebe funcao
+    // autenticar vira undefined — sem erro imediato, quebra so quando usar
+
+  Regra pratica: se usa { }, o exports DEVE ser objeto.
+                 Se exportou direto (sem {}), importa sem {}.
+
+INDEX.JS FINAL LIMPO:
+  require('dotenv').config()
+  const express = require('express')
+
+  const contatosRouter      = require('./src/routes/contacts.routes')
+  const organizacoesRouter  = require('./src/routes/organizations.routes')
+  const dealsRouter         = require('./src/routes/deals.routes')
+  const authRouter          = require('./src/routes/auth.routes')
+
+  const app = express()
+  app.use(express.json())
+  app.use('/contatos',     contatosRouter)
+  app.use('/organizacoes', organizacoesRouter)
+  app.use('/deals',        dealsRouter)
+  app.use(authRouter)          // login/cadastro ja tem caminhos proprios
+
+  app.listen(3000, () => console.log('Servidor rodando na porta 3000'))
+
+  O index.js virou so configuracao — nenhuma logica de negocio.
+  Equivalente NestJS: o AppModule que importa e monta os outros modulos.
+
+SCHEMAS DENTRO DO ARQUIVO DE ROTA:
+  Cada arquivo de rota declara seu proprio schema Zod.
+  contacts.routes.js define contatoSchema; organizations.routes.js define
+  organizationSchema; etc. Nao compartilham schemas entre si.
+
+ROTAS DE AUTH SEM PREFIXO:
+  Login e cadastro tem URLs proprias (/login, /cadastro). Nao faz sentido
+  um prefixo como /auth/login. Por isso:
+    router.post('/login', ...)
+    router.post('/cadastro', ...)
+    // no index.js:
+    app.use(authRouter)   // sem prefixo — as rotas ja tem seus nomes
+
+====================================================
+
+----------------------------------------------------
+45. PADRAO CONTROLLER: SEPARAR ROTA DA LOGICA
+----------------------------------------------------
+Depois de separar as rotas por entidade (secao 44), o proximo corte e
+tirar a LOGICA de dentro do arquivo de rota. Antes, cada router.post()
+fazia tudo: validar Zod, chamar o Prisma, tratar erro, montar o res.json.
+
+DUAS RESPONSABILIDADES QUE ESTAVAM JUNTAS:
+  1) DEFINIR A ROTA  -> "quando chegar POST /deals, execute isso"
+  2) EXECUTAR A LOGICA -> validar, chamar prisma, responder
+
+Separacao em camadas:
+  ROTA (routes/)        -> so o "mapa": path + verbo -> qual funcao chamar
+  CONTROLLER (controllers/) -> a logica de request/response
+
+  Analogia Salesforce:
+    Rota       = o Trigger (before insert -> chama o handler)
+    Controller = a Trigger Handler class (onde mora a regra)
+
+COMO FICA A ROTA (magrinha):
+  const { Router } = require('express')
+  const router = Router()
+  const { autenticar } = require('../middleware/auth')
+  const dealsController = require('../controllers/deals.controller')
+
+  router.get('/',    autenticar, dealsController.listar)
+  router.post('/',   autenticar, dealsController.criar)
+  router.get('/:id/deals', autenticar, dealsController.buscarDeals)  // aninhada = so mais uma funcao
+
+  module.exports = router
+
+  DETALHE IMPORTANTE: passa a funcao SEM os parenteses ().
+    dealsController.listar   (certo — entrega a referencia)
+    dealsController.listar() (errado — chamaria a funcao agora)
+  Voce entrega o handler pro Express chamar depois, quando a request chegar.
+
+COMO FICA O CONTROLLER:
+  const prisma = require('../lib/prisma')
+  const { z } = require('zod')
+
+  const dealSchema = z.object({ ... })   // o schema Zod migra pra ca junto
+
+  async function listar (req, res) { /* logica que estava no router.get */ }
+  async function criar  (req, res) { /* ... */ }
+
+  module.exports = { listar, criar, buscarDeals, atualizar, remover }
+
+  A rota nem precisa saber que Zod existe. Quem valida e o controller.
+  O middleware (autenticar) FICA NA ROTA: proteger a porta e decisao de
+  roteamento, nao de logica de negocio.
+
+NOMES DOS METODOS (consistencia entre arquivos):
+  Como o arquivo ja se chama deals.controller, o sufixo "Deal" no nome da
+  funcao vira redundante. Padrao curto (estilo NestJS) e o ideal:
+    listar, buscarPorId, criar, atualizar, remover
+  Escolha um padrao e use IGUAL nos tres controllers.
+
+ERRO CLASSICO: require com nome de arquivo errado.
+  Arquivo real:  controllers/contacts.controller.js  (plural)
+  No require:    require('../controllers/contact.controller')  (singular)
+  -> Error: Cannot find module '../controllers/contact.controller'
+  O require faz casamento LITERAL de string com o nome do arquivo no disco.
+  Ele nao adivinha — um 's' a menos derruba o servidor. Diferente do Apex,
+  que referencia a classe pelo nome e o compilador avisa na hora; aqui e
+  caminho de arquivo em texto puro, resolvido so em tempo de execucao.
+
+ESTRUTURA FINAL POR RESPONSABILIDADE:
+  src/
+    routes/        -> o mapa (path + verbo -> funcao)
+    controllers/   -> logica de request/response (validar, prisma, responder)
+    middleware/    -> interceptadores (autenticar)
+    lib/           -> prisma singleton
+  prisma/          -> schema (modelos)
+
+  Este e o 1o degrau rumo ao padrao do px-motor:
+  Controller > Service > UseCase > Repository.
+  Ja separamos Controller de roteamento. Proximo degrau (futuro):
+  tirar a logica de banco do controller pra uma camada Service.
+
+====================================================
+
+----------------------------------------------------
+46. MIDDLEWARE GLOBAL DE TRATAMENTO DE ERROS
+----------------------------------------------------
+Objetivo: uma "rede de seguranca" que captura qualquer excecao nao tratada
+nas rotas e devolve um JSON padronizado, sem deixar o servidor cair.
+
+ASSINATURA ESPECIAL (4 argumentos):
+  Middleware comum tem 3 params: (req, res, next)
+  Error handler tem 4:           (err, req, res, next)
+
+  function error (err, req, res, next) {
+    console.error(err)                                  // loga o erro real
+    res.status(500).json({ erro: 'Erro interno do servidor' })
+  }
+  module.exports = error
+
+  O Express identifica que e um handler de ERRO pela QUANTIDADE de argumentos
+  (aridade = 4). Se escrever 3, ele trata como middleware comum. O 'next'
+  precisa estar na assinatura mesmo que nao seja usado.
+
+  Analogia Salesforce: um try/catch no nivel mais alto da transacao, que
+  pega qualquer excecao que borbulhou de baixo.
+
+ONDE REGISTRAR (critico): POR ULTIMO, depois de todas as rotas.
+  app.use('/contatos', contatosRouter)
+  ... todas as rotas ...
+  app.use(error)          // <- depois das rotas
+  app.listen(3000, ...)
+  Middlewares rodam na ORDEM de registro. O handler de erro so deve ser
+  alcancado quando algo antes dele falhou. Registrado antes, nao pega nada.
+
+COMO O ERRO CHEGA ATE LA (3 caminhos):
+  1) throw new Error(...) numa rota sincrona
+  2) chamar next(err) explicitamente
+  3) EXPRESS 5: uma rota async que da reject/lanca excecao e encaminhada
+     AUTOMATICAMENTE pro error handler. (No Express 4 isso virava
+     unhandledRejection e podia derrubar o servidor — precisava de wrapper.)
+
+  Este handler global NAO substitui os try/catch dos controllers (P2003=400,
+  P2025=404). Ele e a rede pra pegar o "erro inesperado" que ninguem tratou.
+
+NAO ESQUECER O console.error(err):
+  Sem ele, voce responde "Erro interno" pro cliente mas perde a informacao
+  do que aconteceu de verdade — nem no terminal aparece. Cegueira pra debugar.
+
+BUGS QUE PEGARAM (2, ambos ja vistos na secao 44):
+  - Caminho errado no require: index.js esta na RAIZ. Os routers usam
+    './src/routes/...'. O error foi importado como '../middleware/error'
+    (../ SOBE pra fora do projeto). Certo: './src/middleware/error'.
+  - Modo 1 vs Modo 2 de exports: error.js fazia module.exports = { error }
+    (objeto) mas index.js importava const error = require(...) (sem {}).
+    O 'error' virava o objeto { error: fn }, nao a funcao -> app.use quebra.
+    Solucao adotada: module.exports = error (direto) + import sem {}.
+
+--- GOTCHA GRANDE: SALVAR != RECARREGAR ---
+Sintoma: coloquei throw new Error('boom') no topo do listar, mas o GET /deals
+voltava 200 com a lista normal — o throw parecia ser ignorado.
+
+Causa: o Node le cada arquivo UMA VEZ, quando o processo sobe, e guarda na
+memoria. O processo tinha subido ANTES de eu salvar o throw. Salvar o arquivo
+depois NAO recarrega o que ja esta na memoria — o servidor continua servindo
+a versao velha (sem o throw). Diferente do Salesforce, onde salvar a classe
+ja passa a valer.
+
+Como confirmei: Get-Process node mostrou 1 processo so (Id fixo). Matei e subi
+de novo COM o throw ja salvo:
+  Stop-Process -Id <id> -Force    (ou Stop-Process -Name node -Force)
+  node index.js
+Ai o GET /deals voltou 500 + apareceu 'Error: boom at listar (...:12)' no
+terminal, e o servidor NAO caiu. Objetivo da tarefa cumprido.
+
+Diagnostico por status code (util pra qualquer bug de rota):
+  200 = a rota rodou toda -> servidor com codigo VELHO (nao reiniciou)
+  401 = parou no autenticar (middleware antes do controller) -> token
+  500 = o error handler rodou -> ver o log no terminal (nao no Bruno)
+
+REMEDIO: nodemon (dependencia de DEV) reinicia o servidor a cada save.
+  npm install --save-dev nodemon
+  // package.json -> "scripts": { "dev": "nodemon index.js" }
+  npm run dev      // em vez de node index.js — nunca mais esquecer de reiniciar
+
+====================================================
+
+----------------------------------------------------
+47. DOTENV E SEGREDOS FORA DO CODIGO-FONTE
+----------------------------------------------------
+Objetivo: tirar valores sensiveis (string de conexao do banco, segredo do
+JWT) de dentro do codigo e carregar de um arquivo .env.
+
+dotenv JA estava instalado e configurado neste projeto:
+  - package.json: "dotenv": "^17.x"
+  - index.js linha 1: require('dotenv').config()
+  - .env na raiz com DATABASE_URL e JWT_SECRET
+  - o codigo le via process.env.DATABASE_URL / process.env.JWT_SECRET
+  - no boot o dotenv loga: "injected env (2) from .env" (2 = qtd de variaveis)
+
+REGRA DE OURO: require('dotenv').config() fica no ENTRY POINT (index.js),
+no topo, ANTES de qualquer require que use process.env. Nao vai em modulos
+compartilhados (prisma.js etc) — quando eles rodam, o .env ja foi carregado.
+
+.env NUNCA VAI PRO GIT:
+  .gitignore tem a linha:  .env
+  Por que critico: o Git guarda HISTORICO. Se commitar o .env uma vez e
+  remover depois, o segredo continua no historico pra sempre (git log
+  recupera). Regra: o .env nao pode entrar NEM UMA VEZ.
+  Analogia Salesforce: Named Credentials / Custom Settings protegidas em vez
+  de chumbar a senha na classe Apex.
+
+COMO VERIFICAR (comandos uteis de auditoria):
+  git ls-files --error-unmatch .env
+    -> "did not match any file(s)" = OTIMO, o .env nunca foi commitado
+  git check-ignore .env
+    -> imprime ".env" = esta sendo ignorado (correto)
+  git check-ignore .env.example
+    -> nao imprime nada = NAO ignorado (correto, esse a gente versiona)
+
+.env.example (a peca que faltava):
+  Como o .env fica fora do Git, quem clonar o projeto nao sabe QUAIS
+  variaveis preencher. Solucao: um .env.example que ENTRA no Git, com as
+  CHAVES mas SEM os valores reais:
+    DATABASE_URL=
+    JWT_SECRET=
+  Serve de documentacao ("preencha estas"). Sem segredo, pode versionar.
+
+DETALHE DO .gitignore: o padrao ".env" ignora SO o arquivo chamado
+exatamente .env. Ele NAO pega ".env.example" (nome de arquivo diferente).
+Por isso o segredo fica de fora e a documentacao entra, sem regra extra.
+
+====================================================
+
+----------------------------------------------------
+48. MORGAN: LOGGING AUTOMATICO DE REQUISICOES HTTP
+----------------------------------------------------
+Objetivo: logar automaticamente TODA requisicao HTTP (metodo, rota, status,
+tempo), sem espalhar console.log pelas rotas.
+
+  npm install morgan        // dependencia NORMAL (util em producao tambem,
+                            // diferente do nodemon que e --save-dev)
+
+  // index.js
+  const morgan = require('morgan')
+  app.use(morgan('dev'))    // depois do express.json(), ANTES das rotas
+
+FORMATOS: 'dev' (colorido/conciso, ideal em dev), 'tiny', 'combined' (estilo
+Apache, producao). Saida do 'dev':
+  GET /deals 200 4.512 ms - 191
+            ^status ^tempo        ^bytes
+
+ONDE REGISTRAR: CEDO — antes das rotas (o oposto do error handler, que vai
+por ultimo). Middlewares rodam na ORDEM de registro; pra logar TODAS as
+requisicoes, o morgan tem que rodar antes de elas chegarem nas rotas.
+
+CONCEITO CONTRA-INTUITIVO (morgan loga DEPOIS, nao antes):
+  Ele e REGISTRADO cedo, mas so IMPRIME quando a resposta termina.
+  Prova: a linha mostra o status code (200) e o tempo (4.5ms) — dois dados
+  que so existem DEPOIS da resposta pronta. Se logasse antes, nao saberia
+  nem o status nem a duracao.
+  Mecanica: no request, o morgan anota o inicio, chama next() (deixa seguir
+  pras rotas) e registra um ouvinte em res.on('finish'). Quando a resposta
+  termina, o ouvinte dispara e ai imprime. Diferenca entre QUANDO o
+  middleware e chamado e QUANDO ele escreve a linha.
+  Analogia Salesforce: trigger 'after' — loga depois que a operacao completou.
+
+PIPELINE DE MIDDLEWARES (ordem = regra de ouro), montado ate aqui:
+  app.use(express.json())   // 1. parseia o body
+  app.use(morgan('dev'))    // 2. loga (cedo, pra pegar todas)
+  app.use('/x', router)     // 3. rotas fazem o trabalho
+  app.use(error)            // 4. rede de erros (por ultimo)
+  Arco: preparar -> observar -> processar -> tratar falhas.
+  Mesma ideia do main.ts do NestJS com os app.use(...) globais.
+
+BONUS: nodemon instalado nesta tarefa (npm install --save-dev nodemon).
+Ao salvar um arquivo ele reinicia sozinho ("[nodemon] restarting due to
+changes") — resolve o "salvar != recarregar" da secao 46. Rodar com o script
+"dev" do package.json.
+
+====================================================
+
+----------------------------------------------------
+49. COMPARACAO: MEU EXPRESS vs ESTRUTURA REAL DO px-motor (NestJS)
+----------------------------------------------------
+Comparei meu projeto com o modulo real crm do px-motor
+(apps/api/src/modules/crm/) pra entender como o NestJS organiza o MESMO tipo
+de codigo de forma diferente.
+
+ESTRUTURA REAL DO modules/crm/ (px-motor):
+  crm.module.ts          <- "fiacao" do modulo (o index.js do modulo)
+  presentation/          <- controllers (SO HTTP)
+     customer.controller.ts
+     customer.controller.mappers.ts   <- traduz dominio -> resposta
+     customer.controller.types.ts     <- tipos de request/response
+     customer.controller.spec.ts      <- teste colado ao arquivo
+  application/           <- services (orquestracao / regra)
+     customer.service.ts
+  domain/use-cases/      <- acoes de negocio unitarias (verbos)
+     create-visit.usecase.ts, check-in-visit.usecase.ts
+  repositories/          <- UNICO lugar que fala com o banco (prisma)
+     customer.repository.ts
+  (fora do modulo) packages/contracts/  <- DTOs/tipos compartilhados
+                                           entre apps/api (back) e apps/web (front)
+
+DE-PARA (meu projeto -> px-motor):
+  routes/deals.routes.js          -> SOME: vira decorator @Get()/@Post()
+                                     DENTRO do controller
+  controllers/deals.controller.js -> presentation/*.controller.ts (so HTTP)
+  (nao tenho ainda)               -> application/*.service.ts (orquestra regra)
+  (nao tenho ainda)               -> domain/use-cases/*.usecase.ts (1 acao)
+  prisma dentro do controller     -> repositories/*.repository.ts (isola o banco)
+  dealSchema (Zod) local          -> packages/contracts + *.types.ts
+  middleware/auth.js              -> shared/presentation/jwt-auth.guard.ts (Guards)
+  index.js (app.use)              -> crm.module.ts + injecao de dependencia
+
+AS 3 DIFERENCAS QUE MAIS IMPORTAM:
+
+1) NO EXPRESS, ROTA E CONTROLLER SAO ARQUIVOS SEPARADOS.
+   NO NEST, A ROTA MORA DENTRO DO CONTROLLER (como decorator).
+     @Controller('crm/customers')                 // = app.use('/deals')
+     @UseGuards(JwtAuthGuard, PermissionGuard)     // = meu autenticar
+     export class CustomerController {
+       @Get() ...                                  // = router.get('/')
+     }
+   Minhas pastas routes/ + controllers/ se FUNDEM em presentation/.
+
+2) O CONTROLLER DO px-motor E MUITO MAIS MAGRO QUE O MEU.
+   Meu controller faz 3 coisas: valida (Zod) + acessa banco (prisma) + responde.
+   O de la faz 1: traduz HTTP <-> aplicacao. Recebe os services PRONTOS via
+   construtor (injecao de dependencia, nao require()) e so chama:
+     constructor(private readonly service: CustomerService) {}
+   Nenhum prisma, nenhuma regra. Usa um MAPPER pra montar a resposta.
+
+3) AS CAMADAS QUE EU AINDA NAO TENHO: application (service) e repositories.
+   A logica que hoje esta espremida no meu controller, la esta REPARTIDA:
+     Repository -> so findAll/findById... UNICO que toca no Prisma
+     Service    -> orquestra: chama repositories, aplica regra, combina dados
+     Controller -> so HTTP
+
+CAMINHO DE UMA REQUISICAO:
+  Meu projeto hoje (tudo numa camada):
+    HTTP -> route -> controller { valida Zod + prisma + monta resposta }
+  px-motor (cada camada com 1 papel):
+    HTTP -> Controller (valida via DTO, chama service)
+         -> Service (orquestra a regra)
+         -> UseCase / Repository (Repository roda o prisma)
+         -> volta dominio -> Controller mapeia dominio->resposta -> HTTP
+
+ONDE ESTOU NA JORNADA:
+  [x] presentation  -> tenho (routes/ + controllers/), mas "gordo"
+  [ ] application    -> falta (logica esta dentro do controller)
+  [ ] domain/use-cases -> falta
+  [ ] repositories   -> falta (prisma esta direto no controller)
+  Construi o TOPO da piramide. Proximo degrau: tirar o prisma do controller
+  pra um deals.repository.js e a orquestracao pra um deals.service.js — ai a
+  estrutura comeca a "rimar" com a do px-motor.
+
+====================================================
