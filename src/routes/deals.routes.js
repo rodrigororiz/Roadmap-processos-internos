@@ -1,16 +1,16 @@
 const { Router } = require('express')
 const router = Router()
 const { autenticar } = require('../middleware/auth')
-const dealsController = require('../controllers/deals.controller')
+const dealController = require('../controllers/deals.controller')
 
-router.get('/', autenticar, dealsController.listar)
+router.get('/', autenticar, dealController.listar)
 
-router.get('/:id', autenticar, dealsController.buscarPorId)
+router.get('/:id', autenticar, dealController.buscarPorId)
 
-router.post('/', autenticar, dealsController.criar)
+router.post('/', autenticar, dealController.criar)
 
-router.put('/:id', autenticar, dealsController.atualizar)
+router.put('/:id', autenticar, dealController.atualizar)
 
-router.delete('/:id', autenticar, dealsController.deletar)
+router.delete('/:id', autenticar, dealController.deletar)
 
 module.exports = router

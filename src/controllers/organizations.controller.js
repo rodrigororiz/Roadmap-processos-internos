@@ -6,8 +6,7 @@ const organizationSchema = z.object({
 })
 
 async function listar (req, res) {
-    const where = {}
-
+  
   const limite = Number(req.query.limite) || 10
   const pagina = Number(req.query.pagina) || 1
 
@@ -34,14 +33,14 @@ async function buscarPorId (req, res) {
 
 async function buscarContatosDaOrg (req, res) {
     const id = Number(req.params.id)
-  const contatoPerOrg = await prisma.organization.findUnique({ where: {id}, include: {contatos: true}})
+  const contatoPorOrg = await prisma.organization.findUnique({ where: {id}, include: {contatos: true}})
 
 
-if (!contatoPerOrg) {
+if (!contatoPorOrg) {
     return res.status(404).json({ erro: 'Organização não encontrada' })
   }
 
-res.status(200).json(contatoPerOrg.contatos)
+res.status(200).json(contatoPorOrg.contatos)
 }
 
 async function criar (req, res) {
@@ -75,13 +74,12 @@ async function atualizar (req, res) {
   }
 
   try {
-  const organizacaoAtualizado = await prisma.organization.update({
+  const organizacaoAtualizada = await prisma.organization.update({
     where: { id },
     data: resultado.data,
   })
-  res.status(200).json(organizacaoAtualizado)
+  res.status(200).json(organizacaoAtualizada)
 } catch (e) {
-    console.log('ERRO: ' + e)
   if(e.code === 'P2025') {
     res.status(404).json({  mensagem: 'Organização não existente!' })
   } else {

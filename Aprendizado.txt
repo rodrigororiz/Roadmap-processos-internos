@@ -2131,3 +2131,618 @@ ONDE ESTOU NA JORNADA:
   estrutura comeca a "rimar" com a do px-motor.
 
 ====================================================
+
+----------------------------------------------------
+50. DEPLOY: COLOCAR A API NO AR (RENDER)
+----------------------------------------------------
+Deploy = publicar a aplicacao num servidor para qualquer pessoa acessar.
+Servico usado: Render (free tier permanente; a app "dorme" apos 15min sem
+uso e leva ~30s pra acordar; Postgres free expira em ~30 dias).
+
+DIFERENCA DE MENTALIDADE (vindo do Salesforce):
+  No Salesforce a infra e invisivel - a plataforma E o servidor, voce so
+  faz deploy de metadados. Aqui VOCE fornece a infra: o servico te da uma
+  maquina Linux vazia e sua app precisa ser "bem-comportada" pra rodar nela.
+
+O CICLO DE DEPLOY (o que o Render faz a cada git push - deploy continuo):
+  1. Clona o repositorio do GitHub
+  2. Build  -> roda o Build Command (instala deps, prepara tudo)
+  3. Start  -> roda o Start Command (liga a app)
+  4. Expoe  -> abre uma porta pra internet e manda trafego
+
+3 COISAS QUE PRECISEI AJUSTAR NO CODIGO:
+
+  (a) PORTA DINAMICA
+      Errado (fixo):  app.listen(3000, ...)
+      Certo:          const PORT = Number(process.env.PORT) || 3000
+                      app.listen(PORT, () => console.log(`... ${PORT}`))
+      Por que: o Render injeta a variavel PORT e espera que a app a use.
+      Se eu insistir no 3000, o trafego vai pra uma porta onde ninguem
+      escuta -> app "no ar" mas inacessivel.
+      process.env.PORT vem como TEXTO -> Number() converte pra numero.
+      || 3000 = fallback: na minha maquina PORT nao existe, cai no 3000.
+
+  (b) SCRIPT "start"
+      package.json scripts: "start": "node index.js"
+      Por que: o Render roda "npm start" por padrao. Nao se usa nodemon
+      em producao (nodemon so serve pra reiniciar ao salvar - e dev tool).
+
+  (c) BANCO DE DADOS NA NUVEM
+      localhost da minha maquina NAO e visivel pro Render. O proprio Render
+      cria um Postgres na nuvem e me da a URL de conexao.
+
+SEGURANCA - .env NUNCA VAI PRO GITHUB:
+  O .gitignore lista .env (alem de node_modules e /generated/prisma).
+  Confirmar com: git ls-files .env  (nao pode retornar nada)
+  A JWT_SECRET assina os tokens: quem a tiver forja login de qualquer user.
+  Segredo de producao deve ser FORTE e UNICO (nao reusar o de estudo):
+    node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+  Por que ignorar node_modules e /generated/prisma: sao RECRIAVEIS no build
+  (npm install e prisma generate). So se versiona o codigo-FONTE.
+
+MULTIPLAS CONTAS GITHUB NA MESMA MAQUINA:
+  git push deu 403: "Permission denied to rodrigororizpace" num repo da
+  conta rodrigororiz. O gh CLI tinha as DUAS contas logadas, mas so uma
+  fica ATIVA por vez, e e a ativa que autentica o push.
+  Diagnostico: gh auth status
+  Correcao:    gh auth switch --user rodrigororiz
+
+BANCO: INTERNAL vs EXTERNAL URL:
+  A API roda DENTRO do Render, junto do banco -> usar a INTERNAL URL:
+  mais rapida (nao sai pra internet), mais segura, nao gasta banda do free.
+  External URL so pra acessar de fora (ex: prisma studio do meu PC).
+  Analogia SF: classe Apex chamando outra na mesma org (interno, rapido)
+  vs fazer um callout HTTP pra fora (lento, passa pela internet).
+  IMPORTANTE: app e banco devem estar na MESMA region.
+
+CONFIG NO PAINEL DO RENDER:
+  Build Command: npm install && npx prisma generate && npx prisma migrate deploy
+    - npm install         -> recria node_modules (ignorado no git)
+    - npx prisma generate -> recria o Prisma Client (/generated/prisma ignorado)
+    - npx prisma migrate deploy -> cria as tabelas no banco (que nasce VAZIO)
+  Start Command: npm start
+  Env Vars: DATABASE_URL (a Internal URL) e JWT_SECRET (segredo forte).
+  PORT: NAO precisa criar - o Render injeta sozinho (por isso o item (a)).
+
+PRISMA 7 COM DRIVER ADAPTER (meu setup):
+  A conexao vem de DOIS lugares, ambos leem process.env.DATABASE_URL:
+    - runtime:    src/lib/prisma.js -> new Pool({ connectionString: DATABASE_URL })
+    - migrations: prisma.config.ts  -> datasource: { url: process.env.DATABASE_URL }
+  Logo, configurar UMA unica DATABASE_URL no Render serve pra tudo.
+
+migrate deploy vs migrate dev:
+  - dev    (minha maquina): CRIA migrations novas a partir do schema
+  - deploy (producao):      so APLICA as migrations que ja existem
+  Nunca rodar "migrate dev" em producao.
+
+TESTE PONTA A PONTA (prova que a pilha inteira funciona):
+  POST /cadastro exercita: Express -> Zod -> bcrypt -> Prisma -> Postgres.
+  PowerShell:
+    Invoke-RestMethod -Uri "https://<app>.onrender.com/cadastro" `
+      -Method Post -ContentType "application/json" `
+      -Body '{"email":"teste@exemplo.com","senha":"Senha@123"}'
+  Resposta com id=1 provou que as tabelas foram criadas (migrate rodou).
+  OBS: abrir a URL base ("/") mostra "Cannot GET /" -> NAO e erro, so nao
+  existe rota "/"; ja indica que o Express esta vivo.
+
+====================================================
+
+----------------------------------------------------
+51. COMO O MESMO CODIGO ESCOLHE O BANCO CERTO EM CADA AMBIENTE
+----------------------------------------------------
+Pergunta que originou esta secao: "como o codigo sabe se quero usar o banco
+local ou o do Render?"
+
+RESPOSTA CURTA: o codigo NAO sabe e NAO escolhe. Quem decide e ONDE ele roda.
+
+Nao existe "a" DATABASE_URL - existem DUAS, uma por ambiente:
+  - minha maquina (dev): o arquivo .env aponta pra localhost
+  - Render (producao):   o painel (Environment) aponta pra nuvem (Internal URL)
+O NOME da variavel e o mesmo; o VALOR muda conforme o ambiente.
+
+O codigo nunca tem endereco escrito nem if(local)/else. As duas pecas que
+conectam so LEEM process.env.DATABASE_URL:
+  - runtime:    src/lib/prisma.js  -> new Pool({ connectionString: DATABASE_URL })
+  - migrations: prisma.config.ts   -> datasource: { url: DATABASE_URL }
+
+QUEM PREENCHE process.env.DATABASE_URL (o pulo do gato):
+  - Na minha maquina: o DOTENV. require('dotenv').config() (topo do index.js)
+    le o arquivo .env e joga cada linha dentro de process.env. Como meu .env
+    tem localhost, process.env.DATABASE_URL fica valendo localhost.
+  - No Render: NAO existe arquivo .env (esta no .gitignore, nunca sobe - secao
+    47/50). O dotenv nao acha arquivo e tudo bem. O PROPRIO RENDER injeta a
+    DATABASE_URL direto no processo. Quando o prisma.js roda la, a variavel JA
+    existe com a URL da nuvem, antes de qualquer codigo meu rodar.
+
+MODELO MENTAL: process.env e um "saco de variaveis" que o SO entrega ao meu
+processo. Na minha maquina o dotenv enche o saco a partir do .env; no Render
+quem enche e o Render. O codigo so enfia a mao no saco e pega o valor - sem
+saber quem colocou la.
+
+DETALHE FINO (precedencia): se uma variavel ja existe no ambiente E tambem no
+.env, o dotenv por PADRAO NAO sobrescreve - o ambiente ganha. Faz sentido: em
+producao a config do servidor tem prioridade sobre qualquer arquivo.
+
+ANALOGIA SALESFORCE: e igual ao contexto de execucao / Named Credential. A
+MESMA classe Apex roda em sandbox e em producao sem if nenhum - o contexto da
+org onde ela roda fornece os valores. "callout:MinhaAPI/recurso" tem nome fixo
+no codigo, mas a URL/credencial real por tras muda por ambiente. Troca-se a
+Named Credential (o ambiente), nao a classe (o codigo).
+
+POR QUE ISSO IMPORTA PRO px-motor: NestJS usa exatamente o mesmo padrao -
+ConfigModule + variaveis de ambiente por ambiente. Mesmo conceito, outra casca.
+
+====================================================
+
+----------------------------------------------------
+52. VER OS DADOS DO BANCO DO RENDER (DO MEU PC) - INTERNAL vs EXTERNAL + SSL
+----------------------------------------------------
+Objetivo: abrir o Prisma Studio no meu PC apontando pro Postgres da NUVEM
+(Render) pra inspecionar os registros de producao.
+
+CONCEITO CENTRAL: pra acessar de FORA do Render preciso da EXTERNAL URL, nao
+da Internal. A Internal so funciona DENTRO do Render (rede privada, seca 50).
+
+COMANDO (setar a env var so pra esta sessao, depois abrir o Studio):
+  $env:DATABASE_URL = "<EXTERNAL URL do Render>?sslmode=require"
+  npx prisma studio
+Por que $env: e nao editar o .env -> pela PRECEDENCIA do dotenv (secao 51),
+a variavel ja setada no ambiente NAO e sobrescrita pelo localhost do .env.
+Fechar o terminal apaga a variavel, sem sujar meu .env de dev.
+
+NAO mexer no src/lib/prisma.js so pra "espiar" -> aquele arquivo e a config de
+RUNTIME da app. Espiar dados e outra tarefa; manter separado.
+
+TRES ERROS QUE ENFRENTEI, EM CADEIA (debug em camadas):
+
+1) P1017 "Server has closed the connection" (ConnectionClosed)
+   NAO confundir com P1001 "Can't reach database" (nem cheguei no servidor).
+   P1017 = CHEGUEI no servidor, ele aceitou e DESLIGOU. Causa: o Render exige
+   SSL pra conexoes EXTERNAS; meu Pool conectava sem SSL -> Render derruba.
+   (Internamente, na Internal URL, nao exige SSL - por isso a app deployada
+   funciona la e falhava aqui.) Analogia SF: endpoint que so aceita HTTPS.
+   FIX: acrescentar ?sslmode=require no fim da connection string.
+
+2) "Could not load schema metadata" - eu tinha colado os "..." LITERAIS que
+   eram PLACEHOLDER ("aqui vai o resto da URL"). A string ficou sem usuario,
+   senha e nome do banco. Conectou mas nao leu nada.
+   FIX: nao montar a URL na mao - COPIAR a External Database URL PRONTA do
+   painel do Render (ja vem com user:senha@host/banco reais) e so colar.
+
+ANATOMIA DA CONNECTION STRING (o que cada "..." representava):
+   postgresql://USUARIO:SENHA@HOST:PORTA/BANCO?sslmode=require
+   Eu so tinha preenchido o HOST; user:senha e o BANCO ficaram como "...".
+
+3) PARAMETROS NA URL: o PRIMEIRO parametro usa "?", os seguintes usam "&".
+   Se a URL ja termina com um "?algo", o sslmode entra como "&sslmode=require".
+
+CUIDADO: o Prisma Studio deixa EDITAR/APAGAR, e isso e o banco de PRODUCAO.
+Pra so conferir registros: navegar e ler, nao alterar sem querer.
+
+====================================================
+
+----------------------------------------------------
+53. CRIAR REGISTRO NO BANCO DA NUVEM PELA API (login -> org -> contato)
+----------------------------------------------------
+Objetivo: criar um Contato no banco do Render. Feito pela porta CERTA.
+
+DUAS PORTAS PRO MESMO BANCO:
+  - Porta da frente = a MINHA API (POST /contatos). Passa por Zod (validacao),
+    JWT (auth), limpeza do telefone, checagem de FK. E o jeito "de verdade".
+  - Porta dos fundos = Prisma Studio "Add record". Grava DIRETO na tabela,
+    pulando validacao/auth/regra. Bom so pra ajuste manual/seed.
+  Como estou construindo uma API, uso a porta da frente. Bonus: pela API a
+  conexao ao banco e a INTERNAL URL (dentro do Render) - sem SSL/External.
+
+A ORDEM IMPORTA (dependencias que o proprio codigo impoe):
+  1. POST /contatos tem middleware autenticar -> PRECISA de token (senao 401).
+  2. Contato exige organizationId (FK) -> PRECISA de uma Organization antes,
+     senao o catch devolve "Organizacao nao existente!" (erro Prisma P2003).
+  Corrente: login -> token -> criar organizacao -> criar contato.
+
+FORMATO DO HEADER DE AUTH: o middleware faz authHeader.split(' ')[1], logo
+espera "Authorization: Bearer <token>" (palavra Bearer + espaco + token).
+
+FLUXO EM POWERSHELL (Invoke-RestMethod):
+  $base = "https://roadmap-api-83xp.onrender.com"   # free tier: 1a chamada ~30s (acorda)
+
+  # 1) login -> token; monta o header uma vez e reusa
+  $login = Invoke-RestMethod -Uri "$base/login" -Method Post -ContentType "application/json" `
+    -Body '{"email":"teste@exemplo.com","senha":"Senha@123"}'
+  $token = $login.token
+  $headers = @{ Authorization = "Bearer $token" }
+
+  # 2) cria Organization e CAPTURA o id (autoincrement, nao da pra chutar)
+  $org = Invoke-RestMethod -Uri "$base/organizacoes" -Method Post -Headers $headers `
+    -ContentType "application/json" -Body '{"nome":"Empresa Teste"}'
+
+  # 3) cria Contato usando $org.id
+  $corpo = @{ nome="Fulano"; email="fulano@exemplo.com"; telefone="11999998888"; organizationId=$org.id } | ConvertTo-Json
+  Invoke-RestMethod -Uri "$base/contatos" -Method Post -Headers $headers -ContentType "application/json" -Body $corpo
+
+CONCEITOS QUE FICAM:
+  - Encadear chamadas: pegar o id da resposta de uma e usar na proxima e o
+    basico de consumir API (nao chutar ids autoincrement).
+  - No PowerShell, montar @{...} | ConvertTo-Json e mais seguro que digitar
+    JSON na mao (evita erro de aspas). String crua so pra corpo curtinho.
+  - Mapa de erros: 401 = token faltando/errado; 400 "Organizacao nao
+    existente" = P2003 (a trava da FK funcionando).
+
+ROTAS (index.js): /contatos, /organizacoes, /deals e authRouter na raiz
+(/login, /cadastro). Todas as de contato/org exigem autenticar.
+
+====================================================
+
+----------------------------------------------------
+54. CORS: PERMITIR QUE FRONTENDS DE OUTROS DOMINIOS CONSUMAM A API
+----------------------------------------------------
+Objetivo: liberar a API pra ser chamada por um frontend em OUTRA origem, e
+entender por que o navegador bloqueia isso por padrao.
+
+ORIGEM = protocolo + host + porta. Muda um dos tres = outra origem:
+  https vs http           (protocolo)
+  meusite.com vs api.meusite.com  (host)
+  localhost:3000 vs localhost:5173 (porta)
+
+SAME-ORIGIN POLICY (a regra que causa o bloqueio):
+  Por padrao o NAVEGADOR proibe um JS da origem A de LER a resposta de uma
+  requisicao pra origem B. E uma trava de seguranca DO NAVEGADOR.
+  POR QUE PROTEGE: se eu estou logado no banco.com (cookies de sessao ativos)
+  e abro site-malvado.com, sem essa regra o JS do site malvado faria
+  fetch('banco.com/saldo') com MEUS cookies e leria meus dados. A policy
+  impede o JS de um site ler dados de outro em meu nome.
+
+CORS (Cross-Origin Resource Sharing) = o mecanismo pelo qual o SERVIDOR
+  AUTORIZA origens especificas. Funciona por HEADER HTTP: o servidor responde
+  Access-Control-Allow-Origin: <origem permitida>. O navegador olha esse
+  header; se bate, libera o JS a ler a resposta; se falta/nao bate, BLOQUEIA
+  ("blocked by CORS policy").
+
+O "AHA" QUE CONECTA COM TUDO QUE FIZ:
+  QUEM BLOQUEIA E O NAVEGADOR, nao o servidor. O servidor sempre processa e
+  responde; o navegador e que decide se deixa o JS LER. Por isso TODOS os meus
+  testes com Invoke-RestMethod/curl/Postman funcionaram sem CORS: eles NAO sao
+  navegadores, nao aplicam Same-Origin Policy. CORS so "existe" quando quem
+  chama e um fetch/axios rodando DENTRO de uma pagina web em outra origem.
+
+PREFLIGHT (requisicao OPTIONS automatica):
+  Pra requisicoes "nao simples" (PUT, DELETE, ou com header Authorization - o
+  meu caso), o navegador manda ANTES um OPTIONS perguntando "voce permite isso
+  desta origem?". So se o servidor disser sim, ele manda a real. O pacote
+  cors cuida do preflight sozinho.
+
+ANALOGIA SALESFORCE: Setup -> CORS, onde se cadastram as origens (URLs) que
+  podem chamar as APIs REST da org via browser. Uma allowlist no servidor.
+  Configurar o cors no Express e o meu "Setup -> CORS".
+
+IMPLEMENTACAO (Express):
+  npm install cors                 // dependencia de PRODUCAO (nao --save-dev)
+  // index.js
+  const cors = require('cors')
+  app.use(cors())                  // ANTES das rotas
+  app.use('/contatos', ...)
+
+POR QUE ANTES DAS ROTAS: middleware roda na ordem de registro (secao 48). A
+  rota, ao casar, chama res.json() e ENCERRA a resposta. Um app.use() DEPOIS
+  das rotas nunca rodaria pra essa requisicao. Como o cors precisa ADICIONAR
+  um header na resposta (e responder o preflight OPTIONS), tem que agir antes.
+  ARMADILHA: nao confundir com o morgan - ele roda cedo mas loga tarde de
+  proposito (res.on('finish'), secao 48). O cors mexe nos headers na ENTRADA,
+  entao a posicao no pipeline importa pra ele.
+  REGRA GERAL: middleware que prepara/protege vai ANTES das rotas; so o
+  tratador de erros vai por ultimo.
+  (Convencao: muitos poem cors() ate antes do express.json() pra responder o
+  preflight o quanto antes; no meu caso da no mesmo, OPTIONS nao tem body.)
+
+cors() SEM ARGS = Access-Control-Allow-Origin: * (libera TODAS as origens) -
+  ok pra estudo. Em producao: cors({ origin: 'https://meuapp.com' }) (allowlist).
+
+COMO VERIFIQUEI (sem navegador!): como o PowerShell nao bloqueia por CORS, nao
+  da pra reproduzir o bloqueio - MAS da pra VER o header que o servidor passou
+  a enviar, o que prova que o cors agiu:
+    $r = Invoke-WebRequest -Uri "http://localhost:3000/login" -Method Options `
+      -Headers @{ Origin = "http://localhost:5173" } -UseBasicParsing
+    $r.Headers["Access-Control-Allow-Origin"]     # imprimiu * = funcionando
+  -UseBasicParsing: no Windows PowerShell 5.1, evita o motor do IE tentar
+  parsear o HTML (que dispara aviso de seguranca). So traz status/headers/corpo.
+
+====================================================
+
+----------------------------------------------------
+55. AGREGACOES NO PRISMA: GET /dashboard (count, aggregate, groupBy)
+----------------------------------------------------
+Objetivo: um endpoint que retorna totais e agrupamentos. Agregacao no Prisma e
+praticamente SOQL aggregate com outra roupa.
+
+AS 3 FERRAMENTAS (de-para com SOQL):
+  count()     -> contar linhas (com where opcional)
+                 SELECT COUNT() FROM X
+  aggregate() -> _sum/_avg/_min/_max/_count de colunas numericas
+                 prisma.deal.aggregate({ _sum:{valor:true}, _avg:{valor:true} })
+                 SELECT SUM(valor), AVG(valor) FROM Deal
+  groupBy()   -> agrupar por categoria e contar (o coracao do dashboard)
+                 prisma.contato.groupBy({ by:['organizationId'], _count:{_all:true} })
+                 SELECT organizationId, COUNT(Id) FROM Contato GROUP BY organizationId
+
+FORMATO DE RETORNO DO groupBy: um ARRAY, um item por grupo:
+  [ { organizationId: 2, _count: { _all: 1 } }, ... ]
+  Objeto POR FORA { }, mas o valor de "by" e um ARRAY ['campo'] (da pra agrupar
+  por varios: ['status','organizationId']). Confundir [ ] com { } quebra a
+  sintaxe (dentro de [ ] o "chave:" e invalido -> erro nos dois-pontos).
+  groupBy so retorna grupos que EXISTEM (se nao ha "inativo", ele nao aparece).
+
+VARIAS QUERIES EM PARALELO com Promise.all:
+  const [a, b, c] = await Promise.all([ q1(), q2(), q3() ])
+  - dispara todas ao mesmo tempo e espera todas (queries independentes -> ok).
+  - Promise.all devolve um array de resultados NA MESMA ORDEM das queries.
+  - CUIDADO CRITICO: a ordem da desestruturacao [a,b,c] tem que BATER com a
+    ordem das queries. Trocar sem querer nao da erro de sintaxe -> bug
+    SILENCIOSO (a variavel recebe o resultado errado, ex. _sum vira undefined).
+  - Oposto do encadeamento (secao 53), onde uma chamada dependia da anterior.
+
+DECIMAL VIRA STRING NO JSON: _sum/_avg de um campo Decimal volta como objeto
+  Decimal do Prisma e serializa como STRING ("4936.5", com aspas) - de
+  proposito, pra nao perder precisao (mesmo motivo de usar Decimal e nao Double
+  pra dinheiro em Apex). Se precisar de numero: Number(...). Pra exibir, a
+  string ja serve.
+
+NEXT LEVEL: groupBy da o VALOR agrupado (o FK organizationId), nao os campos da
+  tabela relacionada. Pra mostrar o NOME da org em vez do id, precisa de um
+  passo extra (buscar as orgs e casar os ids) - groupBy nao faz join.
+
+====================================================
+
+----------------------------------------------------
+56. TESTAR A API EM PRODUCAO COM O BRUNO (client de API)
+----------------------------------------------------
+Objetivo: bater na URL publica (Render) e garantir que todo endpoint funciona
+igual ao local. Usei o Bruno (nao Postman).
+
+POR QUE RE-TESTAR EM PRODUCAO (nao e redundancia): ambiente diferente = banco
+diferente (Render, nao localhost), variaveis diferentes (JWT_SECRET,
+DATABASE_URL no painel), cold start (~30s pra acordar no free), tabelas vindas
+do migrate deploy. Mesmo motivo de re-testar em prod mesmo tendo passado na
+sandbox no Salesforce.
+
+BRUNO x POSTMAN (diferenca de mentalidade): Postman guarda colecoes na NUVEM;
+Bruno guarda em arquivos .bru numa PASTA no PC (texto puro, versionavel no
+Git). Vantagem: a colecao pode virar pasta dentro do repo. Alerta (secao 47):
+NAO commitar segredos (token/senha) nesses arquivos.
+
+MONTAGEM NO BRUNO:
+  1. Environment (canto sup. direito -> Configure): variavel base =
+     https://roadmap-api-83xp.onrender.com e token (vazio). Usar {{base}}/rota
+     nas requisicoes. Criar outro env Local (base=http://localhost:3000) e
+     alternar pra comparar prod x local sem reescrever nada.
+  2. Capturar token no login (POST {{base}}/login) -> aba Script -> Post
+     Response:
+        bru.setEnvVar("token", res.body.token);
+     res.body = corpo JA parseado; bru.setEnvVar grava na variavel do env.
+     (equivalente ao pm.environment.set do Postman.)
+  3. Rotas protegidas: aba Auth -> Bearer -> {{token}}. O Bruno monta
+     "Authorization: Bearer <token>" (o formato que o meu middleware espera).
+  4. Validar automatico: aba Assert (declarativa), ex.:
+        res.status      eq   200
+        res.body.token  isDefined
+     ou aba Tests (estilo expect/chai). Vira bateria verde/vermelho em vez de
+     conferir 16 respostas no olho.
+
+DOIS ERROS QUE DEBUGUEI (ler a mensagem sempre conta a historia):
+
+  (a) getaddrinfo ENOTFOUND roadmap-api-83xp.onrender.comLOGIN
+      Causa: URL sem a "/" -> {{base}}login em vez de {{base}}/login. Como o
+      base nao tem barra final, "login" grudou no host -> "onrender.comlogin".
+      CONCEITO: numa URL o HOST termina na primeira "/". Sem a barra, o path
+      vira parte do nome do host. ENOTFOUND = erro de DNS (nome de host nao
+      existe) - nem cheguei no servidor; e diferente de um 404 HTTP.
+      FIX: {{base}}/login. Convencao: base SEM barra + sempre {{base}}/rota.
+
+  (b) 400 Bad Request com TODOS os campos do Zod falhando de uma vez
+      (email invalido + todas as regras de senha). Assinatura de BODY VAZIO:
+      email e senha chegaram undefined. Nao era a API - era o que enviei.
+      FIX: aba Body -> tipo JSON (senao o express.json() nao parseia e req.body
+      fica vazio) + os campos com valores validos (senha: min 8, letra, numero
+      e caractere especial). Ex.: {"email":"teste@exemplo.com","senha":"Senha@123"}
+
+OBSERVACAO COLD START: a 1a chamada levou ~22s (app dormindo acordou); as
+seguintes foram rapidas. Confirma o comportamento do free tier (secao 50).
+
+RESULTADO: todos os endpoints (cadastro, login, contatos, organizacoes, deals,
+dashboard, e os deletes com as travas de FK) responderam em producao igual ao
+local. Ordem de teste importa pela cadeia de dependencia (secao 53): login ->
+org -> contato -> deal -> dashboard -> deletes por ultimo.
+
+====================================================
+
+----------------------------------------------------
+57. README: DOCUMENTAR UMA API REST
+----------------------------------------------------
+Um README bem feito responde 3 perguntas em menos de 5 minutos:
+  1) O que e este projeto?  2) Como eu rodo?  3) Como eu uso?
+
+ESTRUTURA ADOTADA (ordem importa — leitura de cima pra baixo):
+  # Nome do projeto
+  ## Sobre o projeto   -> contexto, objetivo, para que serve
+  ## Stack             -> tecnologias + O QUE cada uma faz no projeto
+  ## Pre-requisitos    -> o que precisa estar instalado antes
+  ## Instalacao        -> npm install
+  ## Configuracao      -> variaveis de ambiente (o .env)
+  ## Como rodar        -> comandos (dev com nodemon e producao com node)
+  ## Endpoints         -> a secao mais critica (request + response de cada rota)
+  ## Decisoes tecnicas -> o "porque" das escolhas (diferencial do dev maduro)
+
+SECAO DE ENDPOINTS — cada endpoint precisa ter:
+  - Verbo HTTP + URL
+  - Se requer autenticacao (e COMO enviar: Authorization: Bearer <token>)
+  - Body de request (POST/PUT) em bloco de codigo
+  - Response de sucesso em bloco de codigo
+  - Query params documentados (filtros e paginacao das listagens)
+
+DECISOES TECNICAS: a secao que mais diferencia (nao repetir a Stack — explicar
+  o PORQUE de cada escolha):
+    bcrypt  -> senha em texto puro vaza a vida do usuario se o banco vazar;
+               hash irreversivel protege mesmo com acesso direto ao banco.
+    Zod     -> "contrato" claro do que a API espera; barra dado ruim na porta
+               e mantem o controller limpo (vs if espalhado).
+    JWT     -> stateless: o token carrega a validacao assinada; nao precisa
+               guardar sessao no servidor -> menos recurso, escala melhor.
+    Prisma  -> cliente tipado avisa erro de coluna no autocompletar, em vez de
+               so estourar em producao como no SQL puro.
+
+====================================================
+
+----------------------------------------------------
+58. DEBUG: AMBIENTE ERRADO NO CLIENTE HTTP (404 em endpoint novo)
+----------------------------------------------------
+SINTOMA: endpoint novo (GET /dashboard) dava 404, mas o servidor subiu sem
+erros e GET /contatos funcionava.
+
+CAUSA: o Bruno tem AMBIENTES. A variavel {{base}} resolve para URLs diferentes
+conforme o ambiente selecionado (canto sup. direito). Estava em "Producao",
+apontando pro Render — que rodava a versao ANTIGA do codigo (sem o dashboard).
+
+CHAVE DO DIAGNOSTICO: "Cannot GET /dashboard" e uma resposta do EXPRESS, nao
+erro de rede. Prova que a requisicao CHEGOU num servidor — so que naquele
+servidor a rota nao existe (codigo desatualizado / ambiente errado).
+  Contraste com ENOTFOUND (secao 56a): la nem se resolve o host (erro de DNS).
+
+SEQUENCIA DE DIAGNOSTICO PRA 404 EM ENDPOINT NOVO:
+  1. Terminal: o servidor subiu sem erros?
+  2. Testar um endpoint que funcionava (GET /contatos):
+       200/401 -> servidor saudavel; o problema e a rota/ambiente
+       404     -> problema de inicializacao do servidor
+  3. Conferir o AMBIENTE no cliente: Local x Producao? o codigo novo foi
+     deployado naquele ambiente?
+
+====================================================
+
+----------------------------------------------------
+59. BRUNO: DOCS POR REQUEST (REFERENCIA VIVA DA API)
+----------------------------------------------------
+Objetivo: transformar a colecao do Bruno em documentacao que vive JUNTO das
+requisicoes — nao um doc separado que envelhece a parte.
+
+AS 3 CAMADAS DE UMA COLECAO "FINALIZADA":
+  1. Variaveis de ambiente ({{base}}, {{token}}) -> nunca URL/token na mao.
+  2. Descricao em cada request (aba Docs) -> o que faz, body, respostas.
+  3. Exemplos de request/response -> o que enviar e o que esperar.
+
+ABA DOCS (o coracao da tarefa):
+  Cada request tem a aba "Docs" (ao lado de Params/Body/Headers/Auth). Aceita
+  MARKDOWN (titulos, listas, TABELAS). O que se escreve la vira a doc daquele
+  endpoint, renderizada no proprio app.
+  No formato de arquivo (.yml do opencollection), isso vira um campo de topo:
+    docs: |-
+      texto markdown indentado...
+  Escrever pela interface grava esse campo sozinho — nao precisa editar o .yml.
+
+PADRAO DE DOC QUE USEI (consistente entre os 21 requests):
+  - 1 linha do que o endpoint faz
+  - Autenticacao (requer Bearer? ou rota publica?)
+  - Parametro de rota (:id) e/ou Query params (filtros/paginacao)
+  - Body em TABELA (campo | tipo | obrigatorio | regra)
+  - Lista de Respostas com os status codes (201/200/400/401/404/409)
+  Consistencia importa: mesmo molde em todos -> a colecao "le" como um manual.
+
+CAPTURA AUTOMATICA DO TOKEN (o truque que evita copiar/colar):
+  No request de login, aba Script -> after-response:
+    bru.setEnvVar("token", res.body.token)
+  Grava o token na variavel de ambiente. Os demais requests usam Bearer
+  {{token}} -> logou uma vez, todos passam a autenticar sozinhos.
+  ARMADILHA CORRELATA: nao deixar token FIXO (hardcoded) na auth da colecao
+  (opencollection.yml) — usar {{token}}. Token colado expira em 8h e quebra tudo.
+
+BUGS QUE APARECEM AO REVISAR UMA COLECAO (achados nesta tarefa):
+  - Assertion copiada errada: varios GET de listagem tinham
+      res.body.token isDefined
+    mas GET /contatos retorna ARRAY (nao tem token) -> assertion sempre falha.
+    Copiar request como base e nao ajustar a assertion e a causa.
+  - Request DUPLICADA: duas com mesma URL+metodo (GET /organizacoes/:id/contatos).
+  - Nome enganoso: "Listar deal por contato" chamava GET /deals/:id (isso e
+    buscar por id, nao por contato) -> renomear pro que a request REALMENTE faz.
+  - Body faltando/incompleto: POST /deals sem body e PUT /deals sem contatoId
+    (obrigatorio no schema) -> dariam 400. Metodo POST onde era pra ser PUT.
+  LICAO: revisar a colecao ANTES de documentar — nao adianta escrever doc
+  bonita pra uma request quebrada ou duplicada.
+
+BRUNO x POSTMAN (reforco da secao 56): Bruno guarda a colecao em ARQUIVOS
+  (.yml/.bru) numa pasta — versionavel, revisavel, dif no git. Postman guarda
+  na nuvem. Por isso da pra revisar/editar os requests como codigo.
+
+====================================================
+
+----------------------------------------------------
+60. REVISAO / REFATORACAO DE CODIGO (FAXINA)
+----------------------------------------------------
+Objetivo: melhorar codigo que JA funciona — sem mudar comportamento. So
+legibilidade, consistencia e remocao de sobra. Isso se chama REFATORAR.
+  Comparacao Salesforce: e o "code cleanup" antes de submeter uma classe pra
+  review de PR — mesma logica, codigo mais limpo.
+
+OS 3 EIXOS DESTA REVISAO:
+  1. Codigo nao utilizado (dead code) -> tudo que existe mas nao serve.
+  2. Padronizacao de nomes -> mesma convencao em todo o projeto.
+  3. Consistencia de estrutura -> todo modulo segue o mesmo padrao.
+
+1) DEAD CODE (codigo morto) — o que procurar:
+  - console.log de debug esquecido (nao vai pra producao; polui log do Render).
+  - variaveis declaradas e nunca usadas (ex: const where = {} que nunca recebe
+    filtro nenhum).
+  - linhas em branco/imports sem uso.
+  - codigo "de defesa" que nunca dispara: middleware global de erro (error.js)
+    so e util se os controllers chamarem next(e). Se cada um trata o proprio
+    erro, o middleware vira decoracao. Ou usa um, ou usa outro — nao os dois pela
+    metade.
+
+2) PADRONIZACAO DE NOMES — armadilhas que achei no meu proprio codigo:
+  - MISTURA PT/EN: rota /contatos (PT) x /deals (EN); modelo contato (PT) x
+    organization (EN). Escolher UMA lingua e seguir. px-motor usa ingles.
+  - SINGULAR x PLURAL: contactController x dealsController -> escolher um padrao
+    (recomendo bater com o nome do arquivo).
+  - PALAVRA ERRADA: "Per" nao existe (dealsPerContato). Era "Por"/"By".
+  - CONCORDANCIA: organizacaoAtualizado (deveria ser Atualizada).
+  - PADRAO DE FUNCAO IRMA: buscarDealsPorContato x buscarContatosDaOrg
+    ("Por" x "Da") -> funcoes que fazem a mesma coisa devem se chamar igual.
+  REGRA DE OURO: o nome deve dizer o que a coisa E/FAZ, e duas coisas parecidas
+  devem seguir o MESMO molde. Consistencia > preferencia pessoal.
+
+3) CONSISTENCIA DE ESTRUTURA:
+  - Todo modulo deve seguir o mesmo caminho. No projeto: rota -> controller.
+  - FURO ENCONTRADO: auth tinha a logica TODA dentro de auth.routes.js, sem
+    auth.controller.js. Todos os outros separavam. Extrair a logica pro
+    controller deixa o auth igual ao resto.
+  Comparacao Salesforce: e como ter a logica dentro do Trigger em vez da Handler
+  class — foge do padrao que o resto do time segue.
+
+BONUS — CONTRATO DE RESPOSTA INCONSISTENTE:
+  Erros saiam em 4 formatos: {code,message}, {mensagem}, {erro}, {erros}.
+  Uma API boa responde SEMPRE no mesmo formato. E o bloco de validacao Zod
+  (safeParse + map dos issues) estava COPIADO em 5 arquivos -> duplicacao que
+  a futura camada Service (ou um middleware de validacao) vai eliminar.
+
+LICAO GERAL: refatorar e mudar a forma SEM mudar o comportamento. Faz-se em
+  passos pequenos, do mais facil (limpeza) pro mais dificil (renomear), testando
+  a cada passo pra garantir que nada quebrou.
+
+2 BUGS DE RUNTIME QUE APARECERAM NESTA FAXINA (e a licao de cada um):
+  BUG 1 - "ReferenceError: X is not defined" ao RENOMEAR variavel:
+    Troquei so a DECLARACAO (const dealsPerContato -> dealsPorContato) e esqueci
+    os USOS 3 linhas abaixo (if(!dealsPerContato), .json(dealsPerContato.deals)).
+    JS nao avisa em tempo de compilacao (diferente do Apex) -> so estoura quando
+    a linha roda, como erro 500.
+    LICAO: renomear = declaracao + TODOS os usos. Usar grep pra achar sobras, ou
+    "Rename Symbol" (F2) do VSCode que troca tudo com seguranca.
+  BUG 2 - "ReferenceError: bcrypt is not defined" ao MOVER logica de arquivo:
+    Movi login/cadastro pro auth.controller.js mas os require('bcrypt') e
+    require('jsonwebtoken') ficaram no auth.routes.js antigo. A logica veio, os
+    imports nao.
+    LICAO: mover codigo = mover as DEPENDENCIAS (imports) junto. Ler o stacktrace:
+    ele diz o QUE (bcrypt) e ONDE (arquivo:linha). O erro so citou o bcrypt
+    porque ele roda ANTES do jwt no fluxo -> adicionar todos os imports de uma vez.
+
+COMO LER UM ReferenceError (habilidade geral):
+  "ReferenceError: NOME is not defined  at FUNCAO (arquivo:linha:coluna)"
+  -> NOME e usado mas nunca foi declarado/importado NAQUELE arquivo.
+  Causas comuns: import esquecido, variavel renomeada so em parte, typo no nome.
+
+====================================================

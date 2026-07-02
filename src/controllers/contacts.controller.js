@@ -40,7 +40,7 @@ async function buscarPorId (req, res) {
 async function buscarDealsPorContato (req, res) {
     const id = Number(req.params.id)
 
-  const dealsPerContato = await prisma.contato.findUnique({
+  const dealsPorContato = await prisma.contato.findUnique({
   where: { id },
   select: {
     nome: true,          
@@ -50,10 +50,10 @@ async function buscarDealsPorContato (req, res) {
   }
   })
 
-  if(!dealsPerContato) {
+  if(!dealsPorContato) {
     return res.status(404).json({ erro: 'Contato não encontrado' })
   }
-  res.status(200).json(dealsPerContato.deals)
+  res.status(200).json(dealsPorContato.deals)
 
 }
 
@@ -76,7 +76,6 @@ try {
   const novoContato = await prisma.contato.create({ data: resultado.data })
   res.status(201).json(novoContato)
 } catch (e) {
-  console.log('ERRO: ' + e)
   if(e.code === 'P2003') {
     res.status(400).json({  mensagem: 'Organização não existente!' })
   } else {
