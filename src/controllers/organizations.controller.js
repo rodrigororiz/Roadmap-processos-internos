@@ -9,6 +9,7 @@ async function listar (req, res) {
   
   const limite = Number(req.query.limite) || 10
   const pagina = Number(req.query.pagina) || 1
+  const where = {}
 
   const skip = (pagina - 1) * limite
 
