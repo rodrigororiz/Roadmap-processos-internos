@@ -8,7 +8,7 @@ const dealSchema = z.object({
 })
 
 
-async function listar (req, res) {
+async function listar (req, res, next) {
   const where = {}
   if (req.query.contatoId)   where.contatoId   = Number( req.query.contatoId )
   if (req.query.nomeContato)   where.contato = { nome: { contains: req.query.nomeContato, mode: 'insensitive' } }
@@ -22,11 +22,11 @@ async function listar (req, res) {
     const deal = await prisma.deal.findMany({ where, skip, take: limite })
     res.status(200).json(deal)
   } catch (e) {
-    res.status(500).json({ code: e.code, message: e.message })
+    next(e)
   }
 }
 
-async function buscarPorId (req, res) {
+async function buscarPorId (req, res, next) {
 const id = Number(req.params.id)
   const deal = await prisma.deal.findUnique({ where: { id: id } })
 
@@ -38,7 +38,7 @@ const id = Number(req.params.id)
 
 }
 
-async function criar (req, res) {
+async function criar (req, res, next) {
     const resultado = dealSchema.safeParse(req.body)
 
 if (!resultado.success) {
@@ -56,12 +56,12 @@ try {
   if(e.code === 'P2003') {
     res.status(400).json({  mensagem: 'Contato não existente!' })
   } else {
-    res.status(500).json({  mensagem: 'Erro inesperado!' })
+    next(e)
   }
 }
 }
 
-async function atualizar (req, res) {
+async function atualizar (req, res, next) {
     const id = Number(req.params.id)
   const resultado = dealSchema.safeParse(req.body)
 
@@ -86,12 +86,12 @@ async function atualizar (req, res) {
   } else if(e.code === 'P2003') {
     res.status(400).json({  mensagem: 'Contato não existente!' })
   } else {
-    res.status(500).json({  mensagem: 'Erro inesperado!' })
+    next(e)
   }
 }
 }
 
-async function deletar (req, res) {
+async function deletar (req, res, next) {
     const id = Number(req.params.id)
 
   try {
@@ -101,7 +101,7 @@ async function deletar (req, res) {
     if(e.code === 'P2025') {
       res.status(404).json({  mensagem: 'Deal não encontrado' })
     } else {
-      res.status(500).json({  mensagem: 'Erro inesperado.' })
+      next(e)
     }
   }
 

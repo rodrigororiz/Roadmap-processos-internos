@@ -2746,3 +2746,160 @@ COMO LER UM ReferenceError (habilidade geral):
   Causas comuns: import esquecido, variavel renomeada so em parte, typo no nome.
 
 ====================================================
+
+VERIFICACAO FINAL DE INTEGRACAO (teste da API inteira em producao)
+====================================================
+CONTEXTO: depois do deploy da versao revisada, testei TODAS as partes juntas
+  contra a URL de producao (Render), pra garantir que nada quebrou:
+  1) servico no ar   2) auth (cadastro->login->token)   3) protecao JWT (401)
+  4/5/6) CRUD das 3 entidades encadeadas (Org->Contato->Deal)
+  7) endpoints relacionais   8) dashboard.
+  Tudo passou, MENOS um: GET /organizacoes deu 500.
+
+BUG 3 - "ReferenceError: where is not defined" no listar de organizations:
+  A funcao usava  findMany({ where, skip, take })  mas a variavel `where` nunca
+  tinha sido declarada naquela funcao. No listar de CONTATOS (que funciona) o
+  bloco  const where = {}  + os ifs de filtro estava presente; no de ORG esse
+  bloco ficou de fora (copiei o padrao pela metade).
+  LICAO: erro identico em espirito aos BUGS 1 e 2 acima -> variavel usada sem
+  ser declarada, e o JS so acusa em RUNTIME (o Apex acusaria ao compilar). Por
+  isso passou batido no deploy e so apareceu quando a rota foi chamada no teste.
+
+ARMADILHA {} vs [] (a parte mais util dessa licao):
+  Na 1a tentativa de corrigir, declarei  const where = []  (array). O erro 500
+  sumiu, mas era a estrutura ERRADA. O `where` do Prisma e um FILTRO no formato
+  { campo: condicao }, ex: where: { nome: { contains: 'px' } }.
+  -> Isso e uma colecao chave->valor = OBJETO {}, nao uma lista ordenada = ARRAY [].
+  Paralelo com Apex:
+    {}  (objeto JS)  ~ Map<String,Object>  -> acesso por CHAVE:  where.nome
+    []  (array JS)   ~ List<Object>        -> acesso por INDICE: where[0]
+  Um WHERE nome=x AND status=y casa com Map (objeto), nao com List (array).
+  PEGADINHA: `[]` nao dava erro na hora porque array vazio nao tem chaves e o
+  Prisma tratava como "sem filtro". O erro so apareceria ao fazer where.nome=...
+  (pendurar propriedade nomeada num array = sinal de que o tipo esta errado).
+  Correcao final:  const where = {}  (igual ao de contatos).
+
+LICAO GERAL DA VERIFICACAO: testar as partes isoladas nao basta; um bug so
+  aparece quando voce integra e CHAMA cada rota de verdade. Erros de runtime
+  (ReferenceError, tipo errado) passam pelo deploy porque nao ha compilador
+  checando. Rodar local (npm run dev) e bater na rota ANTES do push teria pego
+  o 500 na minha maquina, e nao em producao.
+
+====================================================
+
+VER TABELAS DE UM BANCO NA NUVEM (Render / Postgres hospedado)
+====================================================
+CONCEITO: um Postgres "cru" nao vem com tela de dados. O provedor (Render,
+  Supabase, Neon) te da so a CONNECTION STRING (endereco + credenciais do banco).
+  Pra VER as tabelas voce aponta uma ferramenta pra esse endereco.
+  O painel do Render NAO tem navegador de dados embutido -- nao adianta procurar.
+
+Equivalente Salesforce:
+  Object Manager / ver registros na org  -> Prisma Studio apontado pro banco
+  Developer Console / Workbench           -> psql ou cliente GUI (DBeaver, etc)
+  No Salesforce a UI de dados vem junto; no Postgres voce "traz" o visualizador.
+
+PASSO 1 - descobrir onde o banco vive:
+  No Render: Web Service -> aba Environment -> valor de DATABASE_URL.
+  O host (depois do @) revela o provedor:
+    ...render.com   -> Render Postgres
+    ...supabase.co  -> Supabase (tem editor de tabelas no proprio site)
+    ...neon.tech    -> Neon (tambem tem editor no site)
+
+PASSO 2 - pegar a connection string (Render Postgres):
+  Dashboard -> instancia do BANCO (nao o web service) -> secao Connections.
+  Duas URLs:
+    Internal Database URL -> so funciona DENTRO da rede do Render (o app usa essa)
+    External Database URL -> funciona da SUA maquina (use essa pra conectar de fora)
+
+PASSO 3 - apontar o Prisma Studio pra producao:
+  prisma.config.ts e src/lib/prisma.js leem process.env.DATABASE_URL. Basta
+  sobrescrever essa variavel SO pra esse comando (PowerShell):
+
+    $env:DATABASE_URL="<EXTERNAL_URL>"; npx prisma studio
+
+  - Vale so naquela janela do terminal; o arquivo .env (localhost) fica intacto.
+  - Abre na porta 5555 apontado pro banco de producao.
+  - Se der erro de SSL, adicionar ?sslmode=require no fim da URL.
+
+CUIDADO: apontado pra producao, tudo que voce editar no Studio e dado REAL.
+  Nao ha "desfazer". Util pra semear dados de demo, mas com atencao.
+
+ALTERNATIVAS: psql (o Render da o comando pronto na pagina do banco) ou um
+  cliente grafico (DBeaver, TablePlus, pgAdmin) colando a External URL.
+
+====================================================
+
+----------------------------------------------------
+MIDDLEWARE, CORS E MORGAN
+----------------------------------------------------
+CONCEITO - MIDDLEWARE:
+  Uma "fila de porteiros" que toda requisicao atravessa ANTES de chegar na rota.
+  Cada app.use(...) coloca um porteiro na fila, NA ORDEM em que foi escrito.
+  Assinatura: (req, res, next). Chamar next() passa a requisicao adiante.
+  No index.js a ordem e: express.json() -> cors() -> morgan('dev') -> routers.
+
+  Equivalente Salesforce: parecido com logica "before" de um Trigger, mas aqui
+  e uma cadeia sequencial e VOCE controla a ordem manualmente.
+
+CORS - app.use(cors()):
+  CORS = Cross-Origin Resource Sharing.
+  Navegadores tem a Same-Origin Policy: por padrao um site so chama APIs da
+  MESMA origem (mesmo protocolo + dominio + porta). Origens diferentes:
+    localhost:5173 (front) x localhost:3000 (api) -> porta diferente = bloqueia.
+  cors() adiciona o cabecalho de resposta:
+    Access-Control-Allow-Origin: *
+  dizendo ao navegador que a origem tem permissao.
+
+  ATENCAO: cors() SEM argumentos libera QUALQUER origem (*). Inseguro em producao.
+  O ideal e restringir:
+    app.use(cors({ origin: 'https://meuapp.com' }))
+
+  PONTO QUE CONFUNDE: CORS e regra DO NAVEGADOR, nao do servidor. Postman/curl
+  nunca dao erro de CORS. "Funciona no Postman mas falha no navegador" = CORS.
+
+MORGAN - app.use(morgan('dev')):
+  Logger de requisicoes HTTP. Nao muda a resposta; so escreve no console uma
+  linha por requisicao. Formato 'dev' produz, ex:
+    GET /contatos 200 15.324 ms - 512
+    metodo | rota | status (colorido) | tempo de resposta | tamanho em bytes
+
+  Como ele mostra STATUS e TEMPO da resposta se roda ANTES da rota? Ele marca o
+  horario na entrada, chama next(), e escuta o fim da resposta pra calcular o
+  tempo e imprimir. Por isso o log aparece DEPOIS da rota processar.
+
+  Outros formatos: 'tiny' (curto), 'combined' (completo, estilo producao).
+
+  Equivalente Salesforce: como olhar os Debug Logs, mas em tempo real e
+  resumido em uma linha por chamada.
+
+----------------------------------------------------
+REFATORACAO: next(e) E ERROR HANDLER CENTRAL
+----------------------------------------------------
+CONTEXTO: os controllers tratavam TODO erro inline (res.status(500) dentro do
+  proprio catch) e nunca chamavam next(e). Resultado: o src/middleware/error.js
+  registrado no index.js NUNCA rodava (era codigo morto).
+
+O QUE MUDOU: em cada catch, o ramo de erro INESPERADO passou de
+    res.status(500).json(...)   ->   next(e)
+  Os ramos de NEGOCIO continuam respondendo direto (P2003=400/409, P2025=404).
+  So o "else" (erro que nao mapeamos) e repassado pro handler central.
+
+O next NAO SE IMPORTA:
+  next nao vem de require. E o 3o parametro que o Express entrega pra funcao,
+  junto com req e res. Se voce usa next(e) mas a assinatura e (req, res),
+  estoura: ReferenceError: next is not defined.
+  REGRA: toda funcao que chama next(e) precisa ter next na assinatura:
+    async function criar (req, res, next) { ... }
+
+BUG PEDAGOGICO: ao editar funcao por funcao, o "criar" do deals ficou com
+  next(e) no catch mas a assinatura ainda era (req, res). Passou batido na
+  revisao no olho. Licao: revisar "no olho" cruzando quem-chama-next x
+  quem-tem-next-na-assinatura e fragil; um linter (no-undef) ou um teste rapido
+  pegaria na hora.
+
+DETALHE: next sobrando na assinatura (ex: buscarPorId sem try/catch que ganhou
+  next mas nao usa) e INOFENSIVO. O perigo e o oposto: usar sem declarar.
+
+Equivalente Salesforce: em vez de cada metodo dar o proprio tratamento, o
+  next(e) "borbulha" a excecao ate um catch CENTRAL da aplicacao (o error.js).

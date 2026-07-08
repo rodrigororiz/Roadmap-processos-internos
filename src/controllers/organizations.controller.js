@@ -5,7 +5,7 @@ const organizationSchema = z.object({
   nome: z.string({ error: 'nome é obrigatório' }).min(1, 'nome é obrigatório')
 })
 
-async function listar (req, res) {
+async function listar (req, res, next) {
   
   const limite = Number(req.query.limite) || 10
   const pagina = Number(req.query.pagina) || 1
@@ -17,7 +17,7 @@ async function listar (req, res) {
     const organizacao = await prisma.organization.findMany({ where, skip, take: limite })
     res.status(200).json(organizacao)
   } catch (e) {
-    res.status(500).json({ code: e.code, message: e.message })
+    next(e)
   }
 }
 
@@ -61,7 +61,7 @@ if (!resultado.success) {
   res.status(201).json(novaOrganizacao)
 }
 
-async function atualizar (req, res) {
+async function atualizar (req, res, next) {
     const id = Number(req.params.id)
   const resultado = organizationSchema.safeParse(req.body)
 
@@ -84,12 +84,12 @@ async function atualizar (req, res) {
   if(e.code === 'P2025') {
     res.status(404).json({  mensagem: 'Organização não existente!' })
   } else {
-    res.status(500).json({  mensagem: 'Erro inesperado!' })
+    next(e)
   }
 }
 }
 
-async function deletar (req, res) {
+async function deletar (req, res, next) {
     const id = Number(req.params.id)
 
   try {
@@ -101,7 +101,7 @@ async function deletar (req, res) {
     } else if(e.code === 'P2025') {
       res.status(404).json({  mensagem: 'Registro não encontrado.' })
     } else {
-      res.status(500).json({  mensagem: 'Erro inesperado.' })
+      next(e)
     }
   }
 }

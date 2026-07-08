@@ -49,7 +49,7 @@ const token = jwt.sign(
 res.status(200).json({ token })
 }
 
-async function cadastro (req, res) {
+async function cadastro (req, res, next) {
 
     const resultado = usuarioSchema.safeParse(req.body)
 
@@ -61,7 +61,10 @@ async function cadastro (req, res) {
   return res.status(400).json({ erros })
   }
 
-  const hash = await bcrypt.hash(resultado.data.senha, 10)
+  
+
+  try {
+   const hash = await bcrypt.hash(resultado.data.senha, 10)
 
   const novoUsuario = await prisma.usuario.create({
      data: {
@@ -71,6 +74,13 @@ async function cadastro (req, res) {
      })
 
   res.status(201).json({ id: novoUsuario.id, email: novoUsuario.email })
+} catch (e) {
+   if (e.code === 'P2002') {
+      res.status(409).json({mensagem: 'Não foi possível concluir o cadastro!'})
+   } else {
+      next(e)
+   }
+}
 }
 
 module.exports = { login, cadastro}

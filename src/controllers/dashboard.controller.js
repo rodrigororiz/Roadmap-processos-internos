@@ -1,6 +1,6 @@
 const prisma = require('../lib/prisma')
 
-async function obterDashboard (req, res) {
+async function obterDashboard (req, res, next) {
   try {
     const [
   totalContatos,
@@ -31,7 +31,7 @@ async function obterDashboard (req, res) {
   contatosPorStatus
 })
   } catch (e) {
-    res.status(500).json({ mensagem: 'Erro inesperado!' })
+    next(e)
   }
 }
 

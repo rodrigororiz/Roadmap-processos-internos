@@ -8,7 +8,7 @@ const contatoSchema = z.object({
   organizationId: z.number().int().positive()
 })
 
-async function listar (req, res) {
+async function listar (req, res, next) {
     const where = {}
   if (req.query.nome)   where.nome   = { contains: req.query.nome, mode: 'insensitive' }
   if (req.query.status) where.status = req.query.status
@@ -22,11 +22,11 @@ async function listar (req, res) {
     const contatos = await prisma.contato.findMany({ where, skip, take: limite })
     res.status(200).json(contatos)
   } catch (e) {
-    res.status(500).json({ code: e.code, message: e.message })
+    next(e)
   }
 }
 
-async function buscarPorId (req, res) {
+async function buscarPorId (req, res, next) {
     const id = Number(req.params.id)
   const contato = await prisma.contato.findUnique({ where: { id: id } })
 
@@ -57,7 +57,7 @@ async function buscarDealsPorContato (req, res) {
 
 }
 
-async function criar (req, res) {
+async function criar (req, res, next) {
      if (req.body.telefone) {
   req.body.telefone = req.body.telefone.replace(/\D/g, '')
 }
@@ -79,12 +79,12 @@ try {
   if(e.code === 'P2003') {
     res.status(400).json({  mensagem: 'Organização não existente!' })
   } else {
-    res.status(500).json({  mensagem: 'Erro inesperado!' })
+    next(e)
   }
 }
 }
 
-async function atualizar (req, res) {
+async function atualizar (req, res, next) {
     if (req.body.telefone) {
   req.body.telefone = req.body.telefone.replace(/\D/g, '')
 }
@@ -110,13 +110,13 @@ async function atualizar (req, res) {
   if(e.code === 'P2025') {
     res.status(404).json({  mensagem: 'Contato não existente!' })
   } else {
-    res.status(500).json({  mensagem: 'Erro inesperado!' })
+    next(e)
   }
 
 }
 }
 
-async function deletar (req, res) {
+async function deletar (req, res, next) {
     const id = Number(req.params.id)
 
 try {
@@ -128,7 +128,7 @@ try {
   } else if(e.code === 'P2025') {
       res.status(404).json({  mensagem: 'Registro não encontrado.' })
   } else {
-    res.status(500).json({  mensagem: 'Erro inesperado!' })
+    next(e)
   }
 }
 }
